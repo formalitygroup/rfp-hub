@@ -1,0 +1,1123 @@
+<!DOCTYPE html>
+<html lang="en-NZ">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>PMA RFP hub</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/plus-jakarta-sans@5/index.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<style>
+:root{
+  --ink:#0F1B3D;--ink-2:#56607D;--ink-3:#8D95AE;--page:#F3F5F9;--surface:#FFFFFF;--line:#E1E5EE;--line-2:#ECEFF5;
+  --header-row:#F7F9FC;--hover:#F5F8FD;--selected:#EAF3FC;--primary:#1475B0;--success:#248A3D;--warning:#B25000;--danger:#D70015;
+  --font:"Plus Jakarta Sans Variable","Plus Jakarta Sans",Inter,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,monospace;
+  --shadow:0 1px 2px rgba(15,27,61,.05),0 1px 3px rgba(15,27,61,.04);
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--page);color:var(--ink);font-family:var(--font);font-size:13.5px;font-weight:500;line-height:1.45;-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+a{color:var(--primary);text-decoration:none}
+a:hover{text-decoration:underline}
+h1,h2,h3{margin:0;font-weight:700;letter-spacing:-.02em}
+.hidden{display:none!important}
+.muted{color:var(--ink-2)}
+.faint{color:var(--ink-3)}
+.num{font-variant-numeric:tabular-nums}
+.mono{font-family:var(--mono);font-size:12.5px}
+
+/* Top bar */
+.top{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.92);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.top-in{max-width:1440px;margin:0 auto;padding:0 24px;height:56px;display:flex;align-items:center;gap:24px}
+.brand{display:flex;align-items:baseline;gap:10px;white-space:nowrap}
+.brand b{font-size:15px;font-weight:700;letter-spacing:-.02em}
+.brand span{color:var(--ink-2);font-size:12px;font-weight:600;max-width:280px;overflow:hidden;text-overflow:ellipsis}
+.nav{display:flex;gap:2px;height:100%;overflow-x:auto;scrollbar-width:none}
+.nav a{display:flex;align-items:center;padding:0 12px;height:100%;color:var(--ink-2);font-weight:600;border-bottom:2px solid transparent;white-space:nowrap}
+.nav a:hover{color:var(--ink);text-decoration:none}
+.nav a.on{color:var(--primary);border-bottom-color:var(--primary)}
+.nav a .count{margin-left:6px;color:var(--ink-3);font-weight:600}
+.who{margin-left:auto;display:flex;align-items:center;gap:12px;white-space:nowrap}
+.who .name{font-weight:600}
+.who .role{color:var(--ink-2);font-size:12px}
+
+/* Page */
+.wrap{max-width:1440px;margin:0 auto;padding:24px}
+.head{display:flex;align-items:center;gap:12px;margin-bottom:16px;min-height:36px}
+.head h1{font-size:24px}
+.head .spacer{flex:1}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:16px;align-items:start}
+.stack{display:flex;flex-direction:column;gap:16px;min-width:0}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:16px}
+.kpi{background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:16px 20px}
+.kpi .l{font-size:12px;font-weight:600;color:var(--ink-2)}
+.kpi .v{font-size:28px;font-weight:700;letter-spacing:-.02em;margin-top:4px;font-variant-numeric:tabular-nums}
+.kpi .d{font-size:12px;font-weight:600;color:var(--ink-2);margin-top:2px}
+
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);min-width:0}
+.card-h{height:56px;display:flex;align-items:center;gap:12px;padding:0 20px;border-bottom:1px solid var(--line)}
+.card-h h2{font-size:15px}
+.card-h .spacer{flex:1}
+.card-b{padding:16px 20px}
+.empty{padding:16px 20px;color:var(--ink-2)}
+
+/* Tables */
+.tbl-wrap{overflow:auto}
+table{width:100%;border-collapse:separate;border-spacing:0}
+th{position:sticky;top:0;z-index:1;background:var(--header-row);height:40px;padding:0 12px;text-align:left;font-size:12px;font-weight:700;color:var(--ink-2);border-bottom:1px solid var(--line);white-space:nowrap}
+td{height:44px;padding:8px 12px;border-bottom:1px solid var(--line-2);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+tbody tr.click{cursor:pointer}
+tbody tr.click:hover td{background:var(--hover)}
+tbody tr.sel td{background:var(--selected)}
+th.r,td.r{text-align:right}
+td.ref{font-weight:700;white-space:nowrap}
+td.clip{max-width:0;width:100%}
+td.clip div{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+td.nowrap{white-space:nowrap}
+.page-tbl{max-height:calc(100vh - 210px)}
+
+/* Status */
+.st{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;font-weight:600}
+.st::before{content:"";width:6px;height:6px;border-radius:1px;background:currentColor;flex:none}
+.st-not_started{color:var(--ink-3)}
+.st-drafting{color:var(--ink-2)}
+.st-for_approval{color:var(--warning)}
+.st-changes_requested{color:var(--danger)}
+.st-approved{color:var(--success)}
+.st-Open{color:var(--warning)}.st-Resolved{color:var(--success)}.st-Note{color:var(--ink-2)}
+.late{color:var(--danger);font-weight:600}
+
+/* Controls */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font-weight:600;cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--hover)}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+.btn.primary:hover{filter:brightness(.95)}
+.btn.danger{color:var(--danger)}
+.btn.sm{height:30px;padding:0 10px;font-size:12.5px}
+.btn.link{border:0;background:none;color:var(--primary);padding:0;height:auto}
+.btn.link:hover{text-decoration:underline;background:none}
+.btn.link.danger{color:var(--danger)}
+.in,select.in,textarea.in{height:36px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);outline:none;min-width:0}
+textarea.in{height:auto;min-height:120px;padding:9px 10px;resize:vertical;line-height:1.5}
+.in:focus{border-color:var(--primary);box-shadow:0 0 0 2px rgba(20,117,176,.25)}
+.in[readonly],.in:disabled{background:var(--header-row);color:var(--ink-2)}
+select.in{padding-right:28px;appearance:none;background:var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2356607D' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 10px center}
+.filters{display:flex;flex-wrap:wrap;gap:8px;padding:12px 20px;border-bottom:1px solid var(--line)}
+.filters .in{flex:0 1 auto}
+.filters .search{flex:1 1 220px;max-width:340px}
+label.f{display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:var(--ink-2)}
+label.f .in{color:var(--ink);font-size:13.5px;font-weight:500}
+.row{display:flex;gap:12px;flex-wrap:wrap}
+.row>*{flex:1 1 160px}
+.err{color:var(--danger);font-weight:600}
+.ok{color:var(--success);font-weight:600}
+
+/* Item panel */
+.panel-bg{position:fixed;inset:0;background:rgba(15,27,61,.18);z-index:30}
+.panel{position:fixed;top:0;right:0;bottom:0;width:min(680px,100%);background:var(--surface);border-left:1px solid var(--line);z-index:31;display:flex;flex-direction:column;box-shadow:-8px 0 24px rgba(15,27,61,.08)}
+.panel-h{height:56px;flex:none;display:flex;align-items:center;gap:12px;padding:0 20px;border-bottom:1px solid var(--line)}
+.panel-h .ref{font-size:15px;font-weight:700}
+.panel-h .spacer{flex:1}
+.panel-b{flex:1;overflow:auto;padding:20px;display:flex;flex-direction:column;gap:20px}
+.panel-f{flex:none;display:flex;align-items:center;gap:8px;padding:12px 20px;border-top:1px solid var(--line);background:var(--surface);flex-wrap:wrap}
+.panel-f .spacer{flex:1}
+.ask{font-size:15px;font-weight:600;line-height:1.5}
+.meta{display:grid;grid-template-columns:120px 1fr;gap:6px 12px;font-size:13px}
+.meta dt{color:var(--ink-2);font-weight:600}
+.meta dd{margin:0}
+.sec-t{font-size:12px;font-weight:700;color:var(--ink-2);margin-bottom:8px;display:flex;align-items:center;gap:8px}
+.sec-t .spacer{flex:1}
+.note{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--header-row);font-size:13px}
+.list{border:1px solid var(--line);border-radius:8px}
+.list>div{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line-2)}
+.list>div:last-child{border-bottom:0}
+.list .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmt{padding:10px 0;border-bottom:1px solid var(--line-2)}
+.cmt:last-child{border-bottom:0}
+.cmt .by{font-size:12px;font-weight:600;color:var(--ink-2);display:flex;gap:8px}
+.cmt .tx{white-space:pre-wrap;margin-top:2px}
+.feed{padding:4px 20px 12px}
+.feed>div{padding:9px 0;border-bottom:1px solid var(--line-2);font-size:13px}
+.feed>div:last-child{border-bottom:0}
+.feed .t{font-size:12px;color:var(--ink-3);font-weight:600}
+.banner{border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:13px;display:flex;align-items:center;gap:12px}
+.banner .spacer{flex:1}
+#pBanner:empty{display:none}
+
+/* Modal */
+.modal-bg{position:fixed;inset:0;background:rgba(15,27,61,.28);z-index:40;display:flex;align-items:center;justify-content:center;padding:20px}
+.modal{background:var(--surface);border-radius:16px;width:min(560px,100%);max-height:calc(100vh - 40px);display:flex;flex-direction:column;box-shadow:0 12px 40px rgba(15,27,61,.18)}
+.modal-h{height:56px;display:flex;align-items:center;padding:0 20px;border-bottom:1px solid var(--line);flex:none}
+.modal-h h2{font-size:15px}
+.modal-b{padding:20px;overflow:auto;display:flex;flex-direction:column;gap:14px}
+.modal-f{display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--line);flex:none}
+
+/* Drop zone */
+.drop{border:1px dashed var(--line);border-radius:8px;padding:18px;text-align:center;color:var(--ink-2)}
+.drop.over{border-color:var(--primary);background:var(--selected);color:var(--primary)}
+
+/* Sign in */
+.signin{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+.signin .card{width:min(400px,100%)}
+.signin .card-b{display:flex;flex-direction:column;gap:14px;padding:20px}
+.or{display:flex;align-items:center;gap:10px;color:var(--ink-3);font-size:12px;font-weight:600}
+.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
+
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:8px;font-weight:600;z-index:60;box-shadow:0 6px 20px rgba(15,27,61,.25);max-width:calc(100% - 40px)}
+.toast.bad{background:var(--danger)}
+.demo-bar{background:var(--surface);border-bottom:1px solid var(--line);font-size:12px;font-weight:600;color:var(--ink-2)}
+.demo-bar .wrap{padding:6px 24px;display:flex;gap:10px;align-items:center}
+.demo-bar select{height:28px;font-size:12px}
+.bar{height:6px;background:var(--line-2);border-radius:3px;overflow:hidden;min-width:80px}
+.bar i{display:block;height:100%;background:var(--success)}
+
+@media (max-width:1100px){.grid{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:720px){
+  body{font-size:15px}
+  .top{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--surface)}
+  .top-in{padding:0 12px;gap:12px}
+  .filters .in{flex:1 1 40%}
+  .filters .search{max-width:none;flex-basis:100%}
+  .demo-bar .wrap{flex-wrap:wrap}
+  .brand span,.who .role,.hide-sm{display:none}
+  .nav{position:fixed;left:0;right:0;bottom:0;height:56px;background:rgba(255,255,255,.96);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);justify-content:space-around;z-index:25}
+  .nav a{border-bottom:0;border-top:2px solid transparent;font-size:12px;padding:0 6px}
+  .nav a.on{border-top-color:var(--primary)}
+  .nav a .count{display:none}
+  .wrap{padding:16px 12px 80px}
+  .kpi .v{font-size:24px}
+  .btn{height:44px}
+  .in,select.in{height:44px}
+  .panel{top:auto;height:calc(100% - 24px);border-radius:28px 28px 0 0;border-left:0}
+  .panel-h{border-radius:28px 28px 0 0}
+  .modal-bg{align-items:flex-end;padding:0}
+  .modal{border-radius:28px 28px 0 0;width:100%}
+  .head h1{font-size:20px}
+  .meta{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+'use strict';
+/* =========================================================================
+   Helpers
+   ========================================================================= */
+const CFG = window.RFP_CFG || {};
+const DEMO = !CFG.url || !CFG.key;
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function parseDate(d){ if(!d) return null; if(d instanceof Date) return d; const m=String(d).match(/^(\d{4})-(\d{2})-(\d{2})$/); return m? new Date(+m[1],m[2]-1,+m[3]) : new Date(d); }
+function fmtDate(d, year){ d=parseDate(d); if(!d||isNaN(d)) return ''; const y = year===undefined ? d.getFullYear()!==new Date().getFullYear() : year; return `${d.getDate()} ${MONTHS[d.getMonth()]}${y?' '+d.getFullYear():''}`; }
+function fmtTime(d){ d=new Date(d); let h=d.getHours(),m=d.getMinutes(); const ap=h>=12?'pm':'am'; h=h%12||12; return `${h}:${String(m).padStart(2,'0')} ${ap}`; }
+function fmtWhen(d){ d=new Date(d); const now=new Date(); const mins=(now-d)/60000; if(mins<1) return 'Just now'; if(mins<60) return `${Math.floor(mins)} min ago`; const today=now.toDateString()===d.toDateString(); return today? fmtTime(d) : `${fmtDate(d)}, ${fmtTime(d)}`; }
+function today0(){ const d=new Date(); d.setHours(0,0,0,0); return d; }
+function daysUntil(d){ d=parseDate(d); if(!d) return null; return Math.round((d - today0())/86400000); }
+function iso(d){ return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+function money(v, cur){ if(v===null||v===undefined||v==='') return ''; return (cur?cur+' ':'')+'$'+Number(v).toLocaleString('en-NZ',{minimumFractionDigits:2,maximumFractionDigits:2}); }
+function size(b){ if(!b && b!==0) return ''; if(b<1024) return b+' B'; if(b<1048576) return Math.round(b/1024)+' KB'; return (b/1048576).toFixed(1)+' MB'; }
+function debounce(fn, ms){ let t; return (...a)=>{ clearTimeout(t); t=setTimeout(()=>fn(...a), ms); }; }
+function toast(msg, bad){ const t=document.createElement('div'); t.className='toast'+(bad?' bad':''); t.textContent=msg; document.body.appendChild(t); setTimeout(()=>t.remove(), bad?6000:2600); }
+function errMsg(e){ return (e && (e.message || e.error_description || e.msg)) || String(e); }
+
+const STATUS = { not_started:'Not started', drafting:'Drafting', for_approval:'For approval', changes_requested:'Changes requested', approved:'Approved' };
+const STATUS_ORDER = ['not_started','drafting','changes_requested','for_approval','approved'];
+const TYPES = ['Question','Requirement','Rate','Data','Attachment'];
+const COMPLIANCE = ['Comply','Partially comply','Do not comply'];
+const DOC_CATS = ['Client pack','Rate cards','Insurance','Policies and SOPs','Reports and samples','Implementation','Drafts','Other'];
+const st = s => `<span class="st st-${esc(s)}">${esc(STATUS[s]||s)}</span>`;
+
+/* =========================================================================
+   State
+   ========================================================================= */
+const S = {
+  user:null, settings:{}, members:[], items:[], issues:[], dates:[], docs:[], links:[], activity:[],
+  view:'overview', openRef:null, panel:null,
+  f:{ q:'', type:'', section:'', status:'', owner:'', priority:'' }, docF:{ q:'', cat:'' }
+};
+const role = () => S.user?.role;
+const isApprover = () => role()==='approver';
+const isAdmin = () => role()==='admin' || role()==='approver';
+const member = e => S.members.find(m=>m.email===e);
+const nameOf = e => e ? (member(e)?.name || e.split('@')[0]) : '';
+const approver = () => S.members.find(m=>m.role==='approver' && m.active);
+const approverName = () => approver()?.name?.split(' ')[0] || 'the approver';
+const itemById = id => S.items.find(i=>i.id===id);
+const itemByRef = r => S.items.find(i=>i.ref===r);
+
+/* =========================================================================
+   Data: Supabase
+   ========================================================================= */
+function liveApi(){
+  const sb = window.supabase.createClient(CFG.url, CFG.key, { auth:{ persistSession:true, detectSessionInUrl:true } });
+  const ok = r => { if(r.error) throw r.error; return r.data; };
+  return {
+    async session(){ return ok(await sb.auth.getSession()).session; },
+    async signIn(email, password){ return ok(await sb.auth.signInWithPassword({ email, password })); },
+    async signInMicrosoft(){ return ok(await sb.auth.signInWithOAuth({ provider:'azure', options:{ scopes:'email', redirectTo: location.origin + location.pathname } })); },
+    async signOut(){ await sb.auth.signOut(); },
+    async changePassword(password){ return ok(await sb.auth.updateUser({ password })); },
+    async touch(){ return ok(await sb.rpc('touch_me')); },
+    async loadAll(){
+      const [settings, members, items, issues, dates, docs, links, activity] = await Promise.all([
+        sb.from('settings').select('*'),
+        sb.from('members').select('*').order('name'),
+        sb.from('items').select('*').order('sort'),
+        sb.from('issues').select('*').order('sort').order('id'),
+        sb.from('key_dates').select('*').order('sort').order('id'),
+        sb.from('documents').select('*').order('created_at', { ascending:false }),
+        sb.from('doc_links').select('*'),
+        sb.from('activity').select('*').order('at', { ascending:false }).limit(300)
+      ].map(p => p.then(ok)));
+      return { settings, members, items, issues, dates, docs, links, activity };
+    },
+    async reload(table){
+      const q = { items:()=>sb.from('items').select('*').order('sort'), members:()=>sb.from('members').select('*').order('name'),
+        issues:()=>sb.from('issues').select('*').order('sort').order('id'), key_dates:()=>sb.from('key_dates').select('*').order('sort').order('id'),
+        documents:()=>sb.from('documents').select('*').order('created_at',{ascending:false}), doc_links:()=>sb.from('doc_links').select('*'),
+        activity:()=>sb.from('activity').select('*').order('at',{ascending:false}).limit(300), settings:()=>sb.from('settings').select('*') }[table];
+      return q ? ok(await q()) : null;
+    },
+    async updateItem(id, patch){ return ok(await sb.from('items').update(patch).eq('id', id).select().single()); },
+    async comments(itemId){ return ok(await sb.from('comments').select('*').eq('item_id', itemId).order('created_at')); },
+    async addComment(itemId, body){ return ok(await sb.from('comments').insert({ item_id:itemId, body }).select().single()); },
+    async deleteComment(id){ ok(await sb.from('comments').delete().eq('id', id)); },
+    async itemActivity(itemId){ return ok(await sb.from('activity').select('*').eq('item_id', itemId).order('at', { ascending:false })); },
+    async upload(file, category){
+      const safe = file.name.replace(/[^\w.\- ]+/g, '_');
+      const path = `${new Date().toISOString().slice(0,10)}/${crypto.randomUUID()}/${safe}`;
+      ok(await sb.storage.from('rfp-docs').upload(path, file, { contentType: file.type || 'application/octet-stream' }));
+      try { return ok(await sb.from('documents').insert({ name:file.name, path, size:file.size, mime:file.type, category }).select().single()); }
+      catch(e){ await sb.storage.from('rfp-docs').remove([path]); throw e; }
+    },
+    async docUrl(doc){ return ok(await sb.storage.from('rfp-docs').createSignedUrl(doc.path, 300, { download: doc.name })).signedUrl; },
+    async docBlob(doc){ return ok(await sb.storage.from('rfp-docs').download(doc.path)); },
+    async updateDoc(id, patch){ return ok(await sb.from('documents').update(patch).eq('id', id).select().single()); },
+    async deleteDoc(doc){ ok(await sb.from('documents').delete().eq('id', doc.id)); await sb.storage.from('rfp-docs').remove([doc.path]); },
+    async link(document_id, item_id){ ok(await sb.from('doc_links').upsert({ document_id, item_id })); },
+    async unlink(document_id, item_id){ ok(await sb.from('doc_links').delete().eq('document_id', document_id).eq('item_id', item_id)); },
+    async saveIssue(x){ const { id, ...rest } = x; rest.updated_at = new Date().toISOString();
+      return id ? ok(await sb.from('issues').update(rest).eq('id', id).select().single()) : ok(await sb.from('issues').insert(rest).select().single()); },
+    async deleteIssue(id){ ok(await sb.from('issues').delete().eq('id', id)); },
+    async saveDate(x){ const { id, ...rest } = x; return id ? ok(await sb.from('key_dates').update(rest).eq('id', id).select().single()) : ok(await sb.from('key_dates').insert(rest).select().single()); },
+    async deleteDate(id){ ok(await sb.from('key_dates').delete().eq('id', id)); },
+    async addMember(m){ return ok(await sb.from('members').insert(m).select().single()); },
+    async updateMember(email, patch){ return ok(await sb.from('members').update(patch).eq('email', email).select().single()); },
+    async saveSetting(key, value){ ok(await sb.from('settings').update({ value }).eq('key', key)); },
+    subscribe(onChange){
+      sb.channel('rfp-hub').on('postgres_changes', { event:'*', schema:'public' }, p => onChange(p.table, p)).subscribe();
+    }
+  };
+}
+
+/* =========================================================================
+   Data: demo (sample data in memory, same rules as the database)
+   ========================================================================= */
+function demoApi(){
+  const now = () => new Date().toISOString();
+  const d = n => { const x = today0(); x.setDate(x.getDate()+n); return iso(x); };
+  const db = {
+    settings:[{key:'rfp_title',value:'Sample client 3PL RFP'},{key:'client',value:'Sample client'},{key:'due_date',value:d(27)},{key:'allowed_domains',value:'pmaglobal.co'}],
+    members:[
+      {email:'alex@pmaglobal.co',name:'Alex Morgan',role:'admin',active:true,last_seen:now()},
+      {email:'tia@pmaglobal.co',name:'Tia',role:'approver',active:true,last_seen:now()},
+      {email:'jordan@pmaglobal.co',name:'Jordan Lee',role:'editor',active:true,last_seen:null}],
+    items:[], issues:[], key_dates:[], documents:[], doc_links:[], activity:[], comments:[]
+  };
+  let seq = 100;
+  const add = (ref,type,section,item,extra={}) => db.items.push(Object.assign({ id:++seq, ref, type, section, item, guidance:null, priority:null, where_goes:null, sort:seq,
+    owner:null, due:null, status:'not_started', response:null, compliance:null, rate_aud:null, rate_nzd:null, attachment_ref:null, notes:null,
+    approved_by:null, approved_at:null, updated_by:null, updated_at:now(), created_at:now() }, extra));
+  add('Q01','Question','Company & capability','Give a short company overview: ownership, years operating, sites, headcount and revenue band.',{owner:'alex@pmaglobal.co',due:d(5),status:'approved',response:'Sample answer.',approved_by:'tia@pmaglobal.co',approved_at:now(),where_goes:'Tab 11, column E'});
+  add('Q02','Question','Company & capability','Name three current B2C clients with heavy or bulky products.',{guidance:'Similar product profile and volume.',owner:'jordan@pmaglobal.co',due:d(5),status:'for_approval',response:'Draft list of three clients.',where_goes:'Tab 11, column E'});
+  add('Q03','Question','Facilities & network','Which site would you use? Give the address, size, racking and current utilisation.',{owner:'alex@pmaglobal.co',due:d(-1),status:'drafting',response:'Working on it.',where_goes:'Tab 11, column E'});
+  add('Q04','Question','Inbound & storage','Describe your container devanning process and receipt-to-available SLA.',{guidance:'Stock available within 48 hours.',where_goes:'Tab 11, column E'});
+  add('Q05','Question','Fulfilment & peak','What is your peak plan?',{owner:'jordan@pmaglobal.co',due:d(9),status:'changes_requested',response:'First draft.',where_goes:'Tab 11, column E'});
+  add('RQ01','Requirement','Operations','Metro DC within the main market',{priority:'Mandatory',status:'approved',compliance:'Comply',approved_by:'tia@pmaglobal.co',approved_at:now(),where_goes:'Tab 12, columns F and G'});
+  add('RQ02','Requirement','Operations','Same-day dispatch for orders placed by 2 pm',{priority:'Mandatory',owner:'alex@pmaglobal.co',where_goes:'Tab 12, columns F and G'});
+  add('RQ03','Requirement','Delivery','Booked delivery windows with customer notifications',{priority:'Desirable',where_goes:'Tab 12, columns F and G'});
+  add('R01','Rate','Inbound','Devan 20ft container, floor-loaded [per container]',{owner:'alex@pmaglobal.co',status:'drafting',rate_aud:450,where_goes:'Tab 13, columns E to G'});
+  add('R10','Rate','Storage','Pallet storage, racked [per pallet per week]',{where_goes:'Tab 13, columns E to G'});
+  add('D01','Data','Storage','Storage positions needed for current stock',{priority:'Required',where_goes:'Tab 6'});
+  add('A01','Attachment','Attachments','Standard rate cards',{priority:'Required',where_goes:'Attach to response'});
+  add('A02','Attachment','Attachments','Insurance certificates',{priority:'Required',where_goes:'Attach to response'});
+  db.issues.push({id:1,title:'Clarification cutoff unclear',detail:'Two different dates in the pack and the emails.',affects:'Key dates',action:'Confirm with the client.',owner:'alex@pmaglobal.co',status:'Open',sort:0,updated_at:now()});
+  db.key_dates.push({id:1,on_date:d(2),on_text:null,label:'Clarification questions due',source:'Client pack',sort:0},
+    {id:2,on_date:d(12),on_text:null,label:'PMA closes for Christmas',source:'PMA',sort:10},
+    {id:3,on_date:d(27),on_text:null,label:'Responses due',source:'Client email',sort:20},
+    {id:4,on_date:null,on_text:'Early February',label:'Shortlist and site visits',source:'Client email',sort:30});
+  db.activity.push({id:1,at:now(),actor:'tia@pmaglobal.co',item_id:101,action:'status',detail:'for_approval>approved'},
+    {id:2,at:now(),actor:'jordan@pmaglobal.co',item_id:102,action:'status',detail:'drafting>for_approval'});
+  const blobs = {};
+  let me = db.members[0];
+  const meEmail = () => me.email;
+  const log = (action, item_id, detail, snapshot) => db.activity.unshift({ id:++seq, at:now(), actor:meEmail(), item_id, action, detail, snapshot });
+  const snap = i => JSON.stringify([i.response,i.compliance,i.rate_aud,i.rate_nzd,i.attachment_ref]);
+  const listeners = [];
+  const fire = t => listeners.forEach(f => f(t, {}));
+  const copy = x => JSON.parse(JSON.stringify(x));
+  return {
+    demo:true,
+    setUser(email){ me = db.members.find(m=>m.email===email); },
+    async session(){ return { user:{ email:me.email } }; },
+    async signIn(){}, async signInMicrosoft(){}, async signOut(){}, async changePassword(){},
+    async touch(){ return { member:true, email:me.email, name:me.name, role:me.role }; },
+    async loadAll(){ return copy({ settings:db.settings, members:db.members, items:db.items, issues:db.issues, dates:db.key_dates, docs:db.documents, links:db.doc_links, activity:db.activity }); },
+    async reload(t){ return copy(db[t]); },
+    async updateItem(id, patch){
+      const old = db.items.find(i=>i.id===id); const n = Object.assign({}, old, patch);
+      const r = me.role;
+      if(['ref','type','section','item','guidance','priority','where_goes','sort'].some(k=>k in patch && patch[k]!==old[k]) && r==='editor') throw new Error('Only an admin can change what an item asks');
+      if(['approved','changes_requested'].includes(n.status) && n.status!==old.status && r!=='approver') throw new Error('Only the approver can approve or send back an item');
+      const changed = snap(n)!==snap(old);
+      if(old.status==='approved' && n.status==='approved' && changed) n.status='drafting';
+      if(n.status==='approved' && old.status!=='approved'){ n.approved_by=me.email; n.approved_at=now(); }
+      else if(n.status!=='approved'){ n.approved_by=null; n.approved_at=null; }
+      if(old.status==='not_started' && n.status==='not_started' && changed) n.status='drafting';
+      n.updated_by=me.email; n.updated_at=now();
+      if(n.status!==old.status) log('status', id, old.status+'>'+n.status);
+      else if(changed) log('edit', id);
+      if(n.owner!==old.owner) log('owner', id, n.owner);
+      if(n.due!==old.due) log('due', id, n.due);
+      Object.assign(old, n); fire('items'); fire('activity'); return copy(old);
+    },
+    async comments(itemId){ return copy(db.comments.filter(c=>c.item_id===itemId)); },
+    async addComment(itemId, body){ const c={id:++seq,item_id:itemId,author:me.email,body,created_at:now()}; db.comments.push(c); log('comment', itemId, body.slice(0,140)); fire('activity'); return c; },
+    async deleteComment(id){ db.comments = db.comments.filter(c=>c.id!==id); },
+    async itemActivity(itemId){ return copy(db.activity.filter(a=>a.item_id===itemId)); },
+    async upload(file, category){ const doc={id:++seq,name:file.name,path:'demo/'+seq,size:file.size,mime:file.type,category,uploaded_by:me.email,created_at:now()}; blobs[doc.path]=file; db.documents.unshift(doc); log('upload', null, file.name); fire('documents'); fire('activity'); return copy(doc); },
+    async docUrl(doc){ return URL.createObjectURL(blobs[doc.path] || new Blob(['Demo file'])); },
+    async docBlob(doc){ return blobs[doc.path]; },
+    async updateDoc(id, patch){ const d=db.documents.find(x=>x.id===id); Object.assign(d, patch); fire('documents'); return copy(d); },
+    async deleteDoc(doc){ if(doc.uploaded_by!==me.email && me.role==='editor') throw new Error('Only the uploader or an admin can delete this'); db.documents=db.documents.filter(x=>x.id!==doc.id); db.doc_links=db.doc_links.filter(l=>l.document_id!==doc.id); fire('documents'); fire('doc_links'); },
+    async link(document_id, item_id){ if(!db.doc_links.some(l=>l.document_id===document_id&&l.item_id===item_id)) db.doc_links.push({document_id,item_id}); fire('doc_links'); },
+    async unlink(document_id, item_id){ db.doc_links=db.doc_links.filter(l=>!(l.document_id===document_id&&l.item_id===item_id)); fire('doc_links'); },
+    async saveIssue(x){ if(x.id){ Object.assign(db.issues.find(i=>i.id===x.id), x); } else { x.id=++seq; x.sort=x.sort||0; db.issues.push(x); } fire('issues'); return x; },
+    async deleteIssue(id){ db.issues=db.issues.filter(i=>i.id!==id); fire('issues'); },
+    async saveDate(x){ if(me.role==='editor') throw new Error('Only an admin can change key dates'); if(x.id){ Object.assign(db.key_dates.find(i=>i.id===x.id), x); } else { x.id=++seq; db.key_dates.push(x); } fire('key_dates'); return x; },
+    async deleteDate(id){ db.key_dates=db.key_dates.filter(i=>i.id!==id); fire('key_dates'); },
+    async addMember(m){ if(me.role==='editor') throw new Error('Only an admin can change the team'); if(!/@pmaglobal\.co$/i.test(m.email)) throw new Error('Only pmaglobal.co addresses can be added'); if(m.role==='approver' && me.role!=='approver') throw new Error('Only the approver can change who approves'); db.members.push(Object.assign({active:true,last_seen:null},m,{email:m.email.toLowerCase()})); fire('members'); },
+    async updateMember(email, patch){ const m=db.members.find(x=>x.email===email); if(me.role==='editor') throw new Error('Only an admin can change the team'); if(('role' in patch) && (patch.role==='approver'||m.role==='approver') && patch.role!==m.role && me.role!=='approver') throw new Error('Only the approver can change who approves'); Object.assign(m, patch); fire('members'); return copy(m); },
+    async saveSetting(key, value){ db.settings.find(s=>s.key===key).value=value; fire('settings'); },
+    subscribe(f){ listeners.push(f); }
+  };
+}
+
+const api = DEMO ? demoApi() : liveApi();
+
+/* =========================================================================
+   Load and live updates
+   ========================================================================= */
+function setData(d){
+  S.settings = Object.fromEntries((d.settings||[]).map(s=>[s.key,s.value]));
+  S.members = d.members; S.items = d.items; S.issues = d.issues; S.dates = d.dates; S.docs = d.docs; S.links = d.links; S.activity = d.activity;
+}
+const TABLE_KEY = { items:'items', members:'members', issues:'issues', key_dates:'dates', documents:'docs', doc_links:'links', activity:'activity', settings:'settings' };
+const pending = new Set();
+const flush = debounce(async () => {
+  const tables = [...pending]; pending.clear();
+  try{
+    for(const t of tables){
+      const rows = await api.reload(t); if(!rows) continue;
+      if(t==='settings') S.settings = Object.fromEntries(rows.map(s=>[s.key,s.value])); else S[TABLE_KEY[t]] = rows;
+    }
+    renderPage(); refreshPanel(tables);
+  }catch(e){ console.warn(e); }
+}, 250);
+function onRemote(table){ if(TABLE_KEY[table]){ pending.add(table); flush(); } if(table==='comments' && S.panel) loadPanelExtras(); }
+
+/* =========================================================================
+   Shell
+   ========================================================================= */
+const VIEWS = [['overview','Overview'],['items','Items'],['documents','Documents'],['issues','Issues'],['dates','Key dates'],['team','Team']];
+function shell(){
+  const u = S.user;
+  $('#app').innerHTML = `
+    ${DEMO ? `<div class="demo-bar"><div class="wrap">Demo with sample data. Nothing is saved.
+      <span>Viewing as</span><select class="in" id="demoAs">${S.members.map(m=>`<option value="${esc(m.email)}" ${m.email===u.email?'selected':''}>${esc(m.name)} (${esc(roleName(m.role))})</option>`).join('')}</select></div></div>` : ''}
+    <header class="top"><div class="top-in">
+      <div class="brand"><b>PMA</b><span id="rfpTitle">${esc(S.settings.rfp_title||'RFP hub')}</span></div>
+      <nav class="nav" id="nav">${VIEWS.map(([k,l])=>`<a href="#/${k}" data-v="${k}">${l}<span class="count" data-count="${k}"></span></a>`).join('')}</nav>
+      <div class="who">
+        <button class="btn sm hide-sm" id="exportBtn">Build response</button>
+        <span><span class="name">${esc(u.name||u.email)}</span> <span class="role">${esc(roleName(u.role))}</span></span>
+        <button class="btn sm" id="menuBtn">Account</button>
+      </div>
+    </div></header>
+    <main class="wrap" id="page"></main>
+    <div id="panelHost"></div><div id="modalHost"></div>`;
+  $('#exportBtn').onclick = openExport;
+  $('#menuBtn').onclick = openAccount;
+  if(DEMO) $('#demoAs').onchange = async e => { api.setUser(e.target.value); S.user = await api.touch(); shell(); renderPage(); if(S.openRef) openPanel(S.openRef); };
+}
+function roleName(r){ return { editor:'Editor', admin:'Admin', approver:'Approver' }[r] || r; }
+
+function route(){
+  const h = location.hash.replace(/^#\/?/, '').split('/');
+  S.view = VIEWS.some(v=>v[0]===h[0]) ? h[0] : 'overview';
+  const ref = h[0]==='items' && h[1] ? decodeURIComponent(h[1]) : null;
+  renderPage();
+  if(ref && ref!==S.openRef) openPanel(ref); else if(!ref && S.openRef) closePanel(true);
+}
+
+function renderPage(){
+  if(!S.user) return;
+  $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.v===S.view));
+  const t = $('#rfpTitle'); if(t) t.textContent = S.settings.rfp_title || 'RFP hub';
+  const mine = S.items.filter(i=>i.status==='for_approval').length;
+  const c = $('[data-count="items"]'); if(c) c.textContent = isApprover() && mine ? mine : '';
+  const io = $('[data-count="issues"]'); if(io) io.textContent = S.issues.filter(i=>i.status==='Open').length || '';
+  const page = $('#page'); if(!page) return;
+  const keep = document.activeElement && page.contains(document.activeElement) ? document.activeElement.id : null;
+  const sel = keep && document.activeElement.selectionStart;
+  ({ overview:renderOverview, items:renderItems, documents:renderDocs, issues:renderIssues, dates:renderDates, team:renderTeam })[S.view](page);
+  if(keep){ const el = document.getElementById(keep); if(el){ el.focus(); try{ el.setSelectionRange(sel, sel); }catch(_){} } }
+}
+
+/* =========================================================================
+   Overview
+   ========================================================================= */
+function counts(list){ const c = { total:list.length }; STATUS_ORDER.forEach(s=>c[s]=0); list.forEach(i=>c[i.status]++); return c; }
+function renderOverview(page){
+  const c = counts(S.items);
+  const due = S.settings.due_date; const dd = daysUntil(due);
+  const pct = c.total ? Math.round(c.approved / c.total * 100) : 0;
+  const overdue = S.items.filter(i=>i.due && i.status!=='approved' && daysUntil(i.due)<0);
+  const mine = S.items.filter(i=>i.owner===S.user.email && i.status!=='approved');
+  const waiting = S.items.filter(i=>i.status==='for_approval');
+  const sections = [...new Set(S.items.map(i=>i.type))].map(t=>({ t, ...counts(S.items.filter(i=>i.type===t)) }));
+  const next = S.dates.filter(k=>k.on_date && daysUntil(k.on_date)>=0).sort((a,b)=>a.on_date.localeCompare(b.on_date)).slice(0,5);
+  page.innerHTML = `
+    <div class="head"><h1>Overview</h1><div class="spacer"></div><button class="btn" onclick="openExport()">Build response</button></div>
+    <div class="kpis">
+      <div class="kpi"><div class="l">Response due</div><div class="v">${due ? (dd>=0 ? `${dd} days` : 'Passed') : '–'}</div><div class="d">${due ? fmtDate(due, true) : ''}</div></div>
+      <div class="kpi"><div class="l">Approved</div><div class="v">${c.approved} <span class="faint" style="font-size:17px">/ ${c.total}</span></div><div class="d">${pct}% complete</div></div>
+      <div class="kpi"><div class="l">For approval</div><div class="v">${c.for_approval}</div><div class="d">${c.changes_requested ? `<span style="color:var(--danger)">${c.changes_requested} sent back</span>` : 'With '+esc(approverName())}</div></div>
+      <div class="kpi"><div class="l">Not started</div><div class="v">${c.not_started}</div><div class="d">${overdue.length ? `<span style="color:var(--danger)">${overdue.length} overdue</span>` : `${S.items.filter(i=>!i.owner).length} unassigned`}</div></div>
+    </div>
+    <div class="grid">
+      <div class="stack">
+        ${isApprover() ? itemCard(`Waiting for your approval`, waiting, 'Nothing waiting for approval.') : ''}
+        ${itemCard('My items', mine, 'Nothing assigned to you.')}
+        <div class="card"><div class="card-h"><h2>Progress by type</h2></div><div class="tbl-wrap"><table>
+          <thead><tr><th>Type</th><th class="r">Items</th><th class="r">Not started</th><th class="r">Drafting</th><th class="r">Sent back</th><th class="r">For approval</th><th class="r">Approved</th><th style="width:22%"></th></tr></thead>
+          <tbody>${sections.map(s=>`<tr class="click" onclick="goItems({type:'${esc(s.t)}'})"><td>${esc(s.t)}</td><td class="r num">${s.total}</td><td class="r num">${s.not_started}</td><td class="r num">${s.drafting}</td><td class="r num">${s.changes_requested}</td><td class="r num">${s.for_approval}</td><td class="r num">${s.approved}</td><td><div class="bar"><i style="width:${s.total?Math.round(s.approved/s.total*100):0}%"></i></div></td></tr>`).join('')}</tbody></table></div></div>
+        ${overdue.length ? itemCard('Overdue', overdue, '') : ''}
+      </div>
+      <div class="stack">
+        <div class="card"><div class="card-h"><h2>Coming up</h2><div class="spacer"></div><a href="#/dates">All dates</a></div>
+          ${next.length ? `<div class="feed">${next.map(k=>`<div><div class="t">${fmtDate(k.on_date, true)} · ${daysUntil(k.on_date)===0?'Today':daysUntil(k.on_date)+' days'}</div>${esc(k.label)}</div>`).join('')}</div>` : '<div class="empty">No dates coming up.</div>'}</div>
+        <div class="card"><div class="card-h"><h2>Open issues</h2><div class="spacer"></div><a href="#/issues">All issues</a></div>
+          ${S.issues.filter(i=>i.status==='Open').length ? `<div class="feed">${S.issues.filter(i=>i.status==='Open').slice(0,6).map(i=>`<div><a href="#/issues">${esc(i.title)}</a>${i.owner?`<div class="t">${esc(nameOf(i.owner))}</div>`:''}</div>`).join('')}</div>` : '<div class="empty">No open issues.</div>'}</div>
+        <div class="card"><div class="card-h"><h2>Activity</h2></div>
+          ${S.activity.length ? `<div class="feed">${S.activity.slice(0,25).map(a=>`<div><div class="t">${fmtWhen(a.at)}</div>${activityText(a, true)}</div>`).join('')}</div>` : '<div class="empty">No activity yet.</div>'}</div>
+      </div>
+    </div>`;
+}
+function itemCard(title, list, empty){
+  return `<div class="card"><div class="card-h"><h2>${esc(title)}</h2><div class="spacer"></div><span class="faint num">${list.length}</span></div>
+    ${list.length ? `<div class="tbl-wrap" style="max-height:440px"><table><thead><tr><th>Ref</th><th>Item</th><th class="hide-sm">Owner</th><th class="hide-sm">Due</th><th>Status</th></tr></thead><tbody>
+      ${list.map(rowHtml).join('')}</tbody></table></div>` : `<div class="empty">${esc(empty)}</div>`}</div>`;
+}
+function rowHtml(i){
+  const late = i.due && i.status!=='approved' && daysUntil(i.due)<0;
+  return `<tr class="click ${i.ref===S.openRef?'sel':''}" onclick="go('${esc(i.ref)}')"><td class="ref">${esc(i.ref)}</td><td class="clip"><div>${esc(i.item)}</div></td>
+    <td class="nowrap hide-sm">${esc(nameOf(i.owner)) || '<span class="faint">Unassigned</span>'}</td><td class="nowrap num hide-sm ${late?'late':''}">${fmtDate(i.due)}</td><td>${st(i.status)}</td></tr>`;
+}
+function activityText(a, withRef){
+  const it = a.item_id ? itemById(a.item_id) : null;
+  const ref = it ? (withRef ? `<a href="#/items/${encodeURIComponent(it.ref)}">${esc(it.ref)}</a>` : '') : '';
+  const who = `<b>${esc(nameOf(a.actor))}</b>`;
+  const on = ref ? ' ' + ref : '';
+  if(a.action==='status'){
+    const [from, to] = String(a.detail||'').split('>');
+    const verb = { for_approval:'sent'+on+' for approval', approved:'approved'+on, changes_requested:'sent back'+on, drafting: from==='approved' ? 'changed'+on+' after approval' : (from==='not_started'?'started':'reopened')+on, not_started:'reset'+on }[to] || 'updated'+on;
+    return `${who} ${verb}`;
+  }
+  if(a.action==='edit') return `${who} edited${on}`;
+  if(a.action==='owner') return `${who} assigned${on} to ${esc(nameOf(a.detail)) || 'nobody'}`;
+  if(a.action==='due') return `${who} set${on} due ${a.detail ? fmtDate(a.detail) : 'to none'}`;
+  if(a.action==='comment') return `${who} commented${on ? ' on'+on : ''}: <span class="muted">${esc(a.detail)}</span>`;
+  if(a.action==='upload') return `${who} uploaded ${esc(a.detail)}`;
+  return `${who} ${esc(a.action)}${on}`;
+}
+function go(ref){ location.hash = '#/items/' + encodeURIComponent(ref); }
+function goItems(f){ Object.assign(S.f, { q:'', type:'', section:'', status:'', owner:'', priority:'' }, f); location.hash = '#/items'; }
+
+/* =========================================================================
+   Items
+   ========================================================================= */
+function filtered(){
+  const f = S.f, q = f.q.trim().toLowerCase();
+  return S.items.filter(i =>
+    (!f.type || i.type===f.type) && (!f.section || i.section===f.section) && (!f.status || i.status===f.status) && (!f.priority || i.priority===f.priority) &&
+    (!f.owner || (f.owner==='_me' ? i.owner===S.user.email : f.owner==='_none' ? !i.owner : i.owner===f.owner)) &&
+    (!q || [i.ref,i.item,i.section,i.response,i.guidance,i.notes].some(v => v && String(v).toLowerCase().includes(q))));
+}
+function opt(v, label, cur){ return `<option value="${esc(v)}" ${v===cur?'selected':''}>${esc(label)}</option>`; }
+function renderItems(page){
+  const f = S.f; const list = filtered();
+  const sections = [...new Set(S.items.filter(i=>!f.type||i.type===f.type).map(i=>i.section).filter(Boolean))];
+  const prios = [...new Set(S.items.map(i=>i.priority).filter(Boolean))];
+  page.innerHTML = `
+    <div class="head"><h1>Items</h1><span class="faint num">${list.length} of ${S.items.length}</span></div>
+    <div class="card">
+      <div class="filters">
+        <input class="in search" id="fq" placeholder="Search" value="${esc(f.q)}">
+        <select class="in" id="ftype">${opt('','All types',f.type)}${TYPES.filter(t=>S.items.some(i=>i.type===t)).map(t=>opt(t,t,f.type)).join('')}</select>
+        <select class="in" id="fsection">${opt('','All sections',f.section)}${sections.map(s=>opt(s,s,f.section)).join('')}</select>
+        <select class="in" id="fstatus">${opt('','All statuses',f.status)}${STATUS_ORDER.map(s=>opt(s,STATUS[s],f.status)).join('')}</select>
+        <select class="in" id="fowner">${opt('','Anyone',f.owner)}${opt('_me','Me',f.owner)}${opt('_none','Unassigned',f.owner)}${S.members.filter(m=>m.active).map(m=>opt(m.email,m.name||m.email,f.owner)).join('')}</select>
+        ${prios.length ? `<select class="in" id="fprio">${opt('','Any priority',f.priority)}${prios.map(p=>opt(p,p,f.priority)).join('')}</select>` : ''}
+        ${Object.values(f).some(Boolean) ? '<button class="btn link" id="fclear">Clear</button>' : ''}
+      </div>
+      ${list.length ? `<div class="tbl-wrap page-tbl"><table>
+        <thead><tr><th>Ref</th><th>Item</th><th class="hide-sm">Type</th><th class="hide-sm">Owner</th><th class="hide-sm">Due</th><th>Status</th><th class="hide-sm">Updated</th></tr></thead>
+        <tbody>${list.map(i => {
+          const late = i.due && i.status!=='approved' && daysUntil(i.due)<0;
+          return `<tr class="click ${i.ref===S.openRef?'sel':''}" onclick="go('${esc(i.ref)}')"><td class="ref">${esc(i.ref)}</td>
+          <td class="clip"><div>${esc(i.item)}</div></td><td class="nowrap muted hide-sm">${esc(i.type)}${i.priority==='Mandatory'?' · Mandatory':''}</td>
+          <td class="nowrap hide-sm">${esc(nameOf(i.owner)) || '<span class="faint">Unassigned</span>'}</td>
+          <td class="nowrap num hide-sm ${late?'late':''}">${fmtDate(i.due)}</td><td>${st(i.status)}</td>
+          <td class="nowrap faint hide-sm">${i.updated_by ? fmtWhen(i.updated_at) : ''}</td></tr>`; }).join('')}</tbody></table></div>`
+        : '<div class="empty">No items match.</div>'}
+    </div>`;
+  const set = (k, v) => { S.f[k] = v; if(k==='type') S.f.section=''; renderPage(); };
+  $('#fq').oninput = debounce(e => set('q', e.target.value), 150);
+  $('#ftype').onchange = e => set('type', e.target.value);
+  $('#fsection').onchange = e => set('section', e.target.value);
+  $('#fstatus').onchange = e => set('status', e.target.value);
+  $('#fowner').onchange = e => set('owner', e.target.value);
+  if($('#fprio')) $('#fprio').onchange = e => set('priority', e.target.value);
+  if($('#fclear')) $('#fclear').onclick = () => { S.f = { q:'', type:'', section:'', status:'', owner:'', priority:'' }; renderPage(); };
+}
+
+/* =========================================================================
+   Item panel
+   ========================================================================= */
+const ANSWER_KEYS = ['response','compliance','rate_aud','rate_nzd','attachment_ref'];
+function openPanel(ref){
+  const it = itemByRef(ref);
+  if(!it){ toast('No item '+ref, true); location.hash = '#/items'; return; }
+  if(S.panel && S.panel.dirty && S.openRef!==ref && !confirm('You have unsaved changes on '+S.openRef+'. Discard them?')){ location.hash = '#/items/'+encodeURIComponent(S.openRef); return; }
+  S.openRef = ref;
+  S.panel = { id:it.id, base:it.updated_at, dirty:false, comments:[], history:[], stale:false };
+  drawPanel(); loadPanelExtras(); renderPage();
+}
+function closePanel(fromRoute){
+  if(S.panel && S.panel.dirty && !confirm('Discard your unsaved changes?')){ location.hash = '#/items/'+encodeURIComponent(S.openRef); return; }
+  S.openRef = null; S.panel = null; $('#panelHost').innerHTML = '';
+  if(!fromRoute){ location.hash = S.view==='items' ? '#/items' : '#/'+S.view; }
+  renderPage();
+}
+async function loadPanelExtras(){
+  const p = S.panel; if(!p) return;
+  try{
+    const [comments, history] = await Promise.all([api.comments(p.id), api.itemActivity(p.id)]);
+    if(S.panel!==p) return; p.comments = comments; p.history = history; drawExtras();
+  }catch(e){ console.warn(e); }
+}
+function refreshPanel(tables){
+  const p = S.panel; if(!p) return;
+  const it = itemById(p.id); if(!it){ closePanel(); return; }
+  if(tables.includes('items') && it.updated_at !== p.base){
+    if(p.dirty){ p.stale = true; drawBanner(); } else { p.base = it.updated_at; drawPanel(); }
+  }
+  if(tables.includes('doc_links') || tables.includes('documents') || tables.includes('members')) drawDocs();
+  if(tables.includes('activity')) loadPanelExtras();
+}
+function answerFields(it, locked){
+  const ro = locked ? 'readonly' : '';
+  if(it.type==='Requirement') return `
+    <label class="f">Compliance<select class="in ans" id="a_compliance" ${locked?'disabled':''}>${opt('','Not marked',it.compliance||'')}${COMPLIANCE.map(c=>opt(c,c,it.compliance||'')).join('')}</select></label>
+    <label class="f">Comment<textarea class="in ans" id="a_response" ${ro} placeholder="Explain any gap">${esc(it.response)}</textarea></label>`;
+  if(it.type==='Rate') return `
+    <div class="row"><label class="f">Rate AUD ex GST<input class="in ans num" id="a_rate_aud" type="number" step="0.01" inputmode="decimal" value="${esc(it.rate_aud ?? '')}" ${ro}></label>
+    <label class="f">Rate NZD ex GST<input class="in ans num" id="a_rate_nzd" type="number" step="0.01" inputmode="decimal" value="${esc(it.rate_nzd ?? '')}" ${ro}></label></div>
+    <label class="f">Comments and inclusions<textarea class="in ans" id="a_response" ${ro}>${esc(it.response)}</textarea></label>`;
+  if(it.type==='Question') return `
+    <label class="f">Response<textarea class="in ans" id="a_response" style="min-height:220px" ${ro}>${esc(it.response)}</textarea></label>
+    <label class="f">Attachment reference<input class="in ans" id="a_attachment_ref" value="${esc(it.attachment_ref)}" ${ro} placeholder="e.g. A04 SLA schedule"></label>`;
+  return `<label class="f">Notes for the response<textarea class="in ans" id="a_response" ${ro}>${esc(it.response)}</textarea></label>`;
+}
+function drawPanel(){
+  const p = S.panel; const it = itemById(p.id); if(!it) return;
+  const cb = $('#cBody'); if(cb) p.cDraft = cb.value;
+  const tia = approverName();
+  const canSubmit = ['not_started','drafting','changes_requested'].includes(it.status);
+  $('#panelHost').innerHTML = `
+    <div class="panel-bg" onclick="closePanel()"></div>
+    <aside class="panel" role="dialog" aria-label="${esc(it.ref)}">
+      <div class="panel-h"><span class="ref">${esc(it.ref)}</span><span class="muted hide-sm">${esc(it.type)}${it.section?' · '+esc(it.section):''}</span><div class="spacer"></div>${st(it.status)}<button class="btn sm" onclick="closePanel()">Close</button></div>
+      <div class="panel-b">
+        <div id="pBanner"></div>
+        <div>
+          <div class="ask">${esc(it.item)}</div>
+          ${it.guidance ? `<div class="muted" style="margin-top:6px">${esc(it.guidance)}</div>` : ''}
+        </div>
+        <dl class="meta">
+          ${it.priority ? `<dt>Priority</dt><dd>${esc(it.priority)}</dd>` : ''}
+          ${it.where_goes ? `<dt>Goes in</dt><dd>${esc(it.where_goes)}</dd>` : ''}
+          ${it.approved_by ? `<dt>Approved</dt><dd>${esc(nameOf(it.approved_by))}, ${fmtWhen(it.approved_at)}</dd>` : ''}
+          ${it.updated_by ? `<dt>Last change</dt><dd>${esc(nameOf(it.updated_by))}, ${fmtWhen(it.updated_at)}</dd>` : ''}
+        </dl>
+        <div class="row">
+          <label class="f">Owner<select class="in" id="pOwner">${opt('','Unassigned',it.owner||'')}${S.members.filter(m=>m.active||m.email===it.owner).map(m=>opt(m.email,m.name||m.email,it.owner||'')).join('')}</select></label>
+          <label class="f">Due<input class="in" type="date" id="pDue" value="${esc(it.due||'')}"></label>
+        </div>
+        <div>
+          ${it.status==='approved' ? `<div class="note" style="margin-bottom:12px">Approved. Changing the answer sends it back to drafting.</div>` : ''}
+          ${it.status==='for_approval' && !isApprover() ? `<div class="note" style="margin-bottom:12px">With ${esc(tia)} for approval. Changing the answer takes it back.</div>` : ''}
+          <div style="display:flex;flex-direction:column;gap:14px">${answerFields(it, false)}</div>
+        </div>
+        <label class="f">Internal notes<textarea class="in" id="pNotes" style="min-height:70px" placeholder="Not included in the response">${esc(it.notes)}</textarea></label>
+        <div id="pDocs"></div>
+        <div id="pComments"></div>
+        <div id="pHistory"></div>
+      </div>
+      <div class="panel-f">
+        <button class="btn primary" id="pSave" disabled>Save</button>
+        <span id="pSaved" class="faint"></span>
+        <div class="spacer"></div>
+        ${isApprover() && it.status!=='approved' ? `<button class="btn" id="pBack">Send back</button><button class="btn primary" id="pApprove">Approve</button>` : ''}
+        ${isApprover() && it.status==='approved' ? `<button class="btn" id="pReopen">Reopen</button>` : ''}
+        ${!isApprover() && canSubmit ? `<button class="btn primary" id="pSubmit">Send to ${esc(tia)}</button>` : ''}
+        ${!isApprover() && it.status==='for_approval' ? `<button class="btn" id="pRecall">Take back</button>` : ''}
+      </div>
+    </aside>`;
+  const markDirty = () => { p.dirty = collectAnswer(true) !== null; $('#pSave').disabled = !p.dirty; $('#pSaved').textContent = p.dirty ? 'Unsaved changes' : ''; };
+  $$('.ans, #pNotes').forEach(el => { el.addEventListener('input', markDirty); el.addEventListener('change', markDirty); });
+  $('#pSave').onclick = () => save();
+  $('#pOwner').onchange = e => quick({ owner: e.target.value || null });
+  $('#pDue').onchange = e => quick({ due: e.target.value || null });
+  const b = id => $('#'+id);
+  if(b('pSubmit')) b('pSubmit').onclick = () => save({ status:'for_approval' });
+  if(b('pRecall')) b('pRecall').onclick = () => save({ status:'drafting' });
+  if(b('pApprove')) b('pApprove').onclick = () => save({ status:'approved' });
+  if(b('pReopen')) b('pReopen').onclick = () => save({ status:'drafting' });
+  if(b('pBack')) b('pBack').onclick = sendBack;
+  document.onkeydown = e => { if(e.key==='Escape' && S.panel && !$('#modalHost').innerHTML) closePanel(); if((e.metaKey||e.ctrlKey) && e.key==='s' && S.panel){ e.preventDefault(); if(p.dirty) save(); } };
+  drawDocs(); drawExtras(); drawBanner();
+}
+function collectAnswer(onlyChanged){
+  const it = itemById(S.panel.id); const patch = {};
+  const val = id => { const el = $('#'+id); return el ? el.value : undefined; };
+  const norm = v => v===undefined ? undefined : (String(v).trim()==='' ? null : v);
+  const fields = { response:val('a_response'), compliance:val('a_compliance'), attachment_ref:val('a_attachment_ref'), rate_aud:val('a_rate_aud'), rate_nzd:val('a_rate_nzd'), notes:val('pNotes') };
+  for(const [k, raw] of Object.entries(fields)){
+    if(raw===undefined) continue;
+    let v = norm(raw);
+    if((k==='rate_aud'||k==='rate_nzd') && v!==null) v = Number(v);
+    const cur = it[k]===undefined ? null : it[k];
+    const same = (k==='rate_aud'||k==='rate_nzd') ? (cur===null ? v===null : v!==null && Number(cur)===v) : (cur ?? null) === v;
+    if(!same || !onlyChanged) patch[k] = v;
+  }
+  return Object.keys(patch).length ? patch : null;
+}
+async function save(extra){
+  const p = S.panel; const it = itemById(p.id);
+  const patch = Object.assign({}, collectAnswer(true) || {}, extra || {});
+  if(!Object.keys(patch).length) return;
+  if(p.stale && !confirm(`${nameOf(it.updated_by)} changed this item after you opened it. Save yours over theirs?`)) return;
+  $$('.panel-f .btn').forEach(x => x.disabled = true);
+  try{
+    const row = await api.updateItem(p.id, patch);
+    replaceItem(row); p.dirty = false; p.stale = false; p.base = row.updated_at;
+    const msg = extra?.status==='approved' ? 'Approved' : extra?.status==='for_approval' ? `Sent to ${approverName()}` : extra?.status==='changes_requested' ? 'Sent back' : 'Saved';
+    if(row.status==='drafting' && it.status==='approved' && !extra) toast('Saved. Approval removed because the answer changed.');
+    else toast(msg);
+    drawPanel(); renderPage(); loadPanelExtras();
+  }catch(e){ toast(errMsg(e), true); $$('.panel-f .btn').forEach(x => x.disabled = false); }
+}
+async function quick(patch){
+  const p = S.panel;
+  try{ const row = await api.updateItem(p.id, patch); replaceItem(row); p.base = row.updated_at; renderPage(); toast('Saved'); }
+  catch(e){ toast(errMsg(e), true); drawPanel(); }
+}
+function replaceItem(row){ const i = S.items.findIndex(x=>x.id===row.id); if(i>=0) S.items[i] = row; }
+function sendBack(){
+  modal('Send back '+S.openRef, `<label class="f">What needs to change<textarea class="in" id="mBack" style="min-height:120px"></textarea></label>`,
+    [['Cancel'], ['Send back', async () => {
+      const body = $('#mBack').value.trim(); if(!body){ $('#mBack').focus(); return false; }
+      await api.addComment(S.panel.id, body); await save({ status:'changes_requested' });
+    }, true]]);
+  setTimeout(()=>$('#mBack')?.focus(), 30);
+}
+function drawBanner(){
+  const p = S.panel; const host = $('#pBanner'); if(!host) return;
+  host.innerHTML = p.stale ? `<div class="banner"><span><b>${esc(nameOf(itemById(p.id)?.updated_by))}</b> changed this item while you were editing.</span><div class="spacer"></div><button class="btn sm" id="pReload">Load their version</button></div>` : '';
+  if(p.stale) $('#pReload').onclick = () => { p.dirty = false; p.stale = false; p.base = itemById(p.id).updated_at; drawPanel(); };
+}
+function drawDocs(){
+  const p = S.panel; const host = $('#pDocs'); if(!p || !host) return;
+  const ids = S.links.filter(l=>l.item_id===p.id).map(l=>l.document_id);
+  const docs = S.docs.filter(d=>ids.includes(d.id));
+  const others = S.docs.filter(d=>!ids.includes(d.id));
+  host.innerHTML = `<div class="sec-t">Files<div class="spacer"></div>
+      ${others.length ? `<select class="in" id="pLink" style="height:30px;font-size:12.5px;max-width:220px"><option value="">Link a file</option>${others.map(d=>`<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select>` : ''}
+      <label class="btn sm">Upload<input type="file" id="pUp" multiple hidden></label></div>
+    ${docs.length ? `<div class="list">${docs.map(d=>`<div><span class="grow"><a href="#" data-open="${d.id}">${esc(d.name)}</a></span><span class="faint">${size(d.size)}</span><button class="btn link danger" data-unlink="${d.id}">Remove</button></div>`).join('')}</div>` : '<div class="faint">No files linked.</div>'}`;
+  $$('[data-open]', host).forEach(a => a.onclick = e => { e.preventDefault(); openDoc(S.docs.find(d=>d.id===+a.dataset.open)); });
+  $$('[data-unlink]', host).forEach(b => b.onclick = async () => { try{ await api.unlink(+b.dataset.unlink, p.id); S.links = S.links.filter(l=>!(l.document_id===+b.dataset.unlink && l.item_id===p.id)); drawDocs(); }catch(e){ toast(errMsg(e), true); } });
+  if($('#pLink')) $('#pLink').onchange = async e => { const id = +e.target.value; if(!id) return; try{ await api.link(id, p.id); S.links.push({ document_id:id, item_id:p.id }); drawDocs(); }catch(err){ toast(errMsg(err), true); } };
+  $('#pUp').onchange = async e => { const files = [...e.target.files]; if(!files.length) return; await uploadFiles(files, categoryFor(itemById(p.id)), p.id); drawDocs(); };
+}
+function categoryFor(it){ if(!it) return 'Other'; if(it.type==='Rate') return 'Rate cards'; if(/insurance/i.test(it.item)) return 'Insurance'; if(/report|invoice|dashboard|DIFOT/i.test(it.item)) return 'Reports and samples'; if(/implementation/i.test(it.item)) return 'Implementation'; return 'Drafts'; }
+function drawExtras(){
+  const p = S.panel; if(!p) return;
+  const c = $('#pComments'), h = $('#pHistory'); if(!c || !h) return;
+  const cb = $('#cBody'); const draft = cb ? cb.value : (p.cDraft || '');
+  c.innerHTML = `<div class="sec-t">Comments</div>
+    ${p.comments.length ? `<div>${p.comments.map(x=>`<div class="cmt"><div class="by"><span>${esc(nameOf(x.author))}</span><span class="faint">${fmtWhen(x.created_at)}</span>${x.author===S.user.email||isAdmin()?`<button class="btn link danger" style="margin-left:auto;font-size:12px" data-delc="${x.id}">Delete</button>`:''}</div><div class="tx">${esc(x.body)}</div></div>`).join('')}</div>` : ''}
+    <div style="display:flex;gap:8px;margin-top:8px"><textarea class="in" id="cBody" style="min-height:44px;flex:1" placeholder="Add a comment">${esc(draft)}</textarea><button class="btn" id="cAdd" style="align-self:flex-end">Post</button></div>`;
+  $('#cAdd').onclick = async () => { const body = $('#cBody').value.trim(); if(!body) return; try{ await api.addComment(p.id, body); $('#cBody').value=''; p.cDraft=''; loadPanelExtras(); }catch(e){ toast(errMsg(e), true); } };
+  $$('[data-delc]', c).forEach(b => b.onclick = async () => { if(!confirm('Delete this comment?')) return; try{ await api.deleteComment(+b.dataset.delc); loadPanelExtras(); }catch(e){ toast(errMsg(e), true); } });
+  h.innerHTML = p.history.length ? `<div class="sec-t">History</div><div class="feed" style="padding:0">${p.history.slice(0,30).map(a=>`<div><div class="t">${fmtWhen(a.at)}</div>${activityText(a, false)}${a.snapshot && a.snapshot.response ? `<details style="margin-top:4px"><summary class="faint" style="cursor:pointer;font-size:12px">Answer at this point</summary><div class="note" style="white-space:pre-wrap;margin-top:6px">${esc(a.snapshot.response)}</div></details>` : ''}</div>`).join('')}</div>` : '';
+}
+
+/* =========================================================================
+   Documents
+   ========================================================================= */
+async function openDoc(doc){
+  if(!doc) return;
+  const w = window.open('', '_blank');
+  try{ const url = await api.docUrl(doc); if(w) w.location = url; else location.href = url; }
+  catch(e){ if(w) w.close(); toast(errMsg(e), true); }
+}
+async function uploadFiles(files, category, itemId){
+  for(const f of files){
+    if(f.size > 50*1048576){ toast(`${f.name} is over 50 MB`, true); continue; }
+    try{
+      toast('Uploading '+f.name);
+      const doc = await api.upload(f, category);
+      S.docs.unshift(doc);
+      if(itemId){ await api.link(doc.id, itemId); S.links.push({ document_id:doc.id, item_id:itemId }); }
+    }catch(e){ toast(`${f.name}: ${errMsg(e)}`, true); }
+  }
+  renderPage();
+}
+function renderDocs(page){
+  const f = S.docF, q = f.q.trim().toLowerCase();
+  const list = S.docs.filter(d => (!f.cat || d.category===f.cat) && (!q || d.name.toLowerCase().includes(q)));
+  page.innerHTML = `
+    <div class="head"><h1>Documents</h1><span class="faint num">${S.docs.length}</span></div>
+    <div class="card">
+      <div class="filters">
+        <input class="in search" id="dq" placeholder="Search" value="${esc(f.q)}">
+        <select class="in" id="dcat">${opt('','All categories',f.cat)}${DOC_CATS.map(c=>opt(c,c,f.cat)).join('')}</select>
+        <div style="flex:1"></div>
+        <select class="in" id="upCat">${DOC_CATS.map(c=>opt(c,c,f.cat||'Drafts')).join('')}</select>
+        <label class="btn primary">Upload files<input type="file" id="dUp" multiple hidden></label>
+      </div>
+      <div class="drop" id="drop" style="margin:12px 20px">Drop files here</div>
+      ${list.length ? `<div class="tbl-wrap page-tbl"><table>
+        <thead><tr><th>Name</th><th>Category</th><th>Linked to</th><th class="hide-sm">Uploaded by</th><th class="hide-sm">Date</th><th class="r hide-sm">Size</th><th></th></tr></thead>
+        <tbody>${list.map(d => { const refs = S.links.filter(l=>l.document_id===d.id).map(l=>itemById(l.item_id)?.ref).filter(Boolean);
+          const canDel = d.uploaded_by===S.user.email || isAdmin();
+          return `<tr><td class="clip"><div><a href="#" data-open="${d.id}">${esc(d.name)}</a></div></td>
+            <td class="nowrap"><select class="in" data-cat="${d.id}" style="height:30px;font-size:12.5px">${DOC_CATS.map(c=>opt(c,c,d.category||'Other')).join('')}</select></td>
+            <td class="nowrap">${refs.map(r=>`<a href="#/items/${encodeURIComponent(r)}">${esc(r)}</a>`).join(', ') || '<span class="faint">None</span>'}</td>
+            <td class="nowrap hide-sm">${esc(nameOf(d.uploaded_by))}</td><td class="nowrap hide-sm num">${fmtDate(d.created_at)}</td><td class="r num nowrap hide-sm">${size(d.size)}</td>
+            <td class="r nowrap">${canDel?`<button class="btn link danger" data-del="${d.id}">Delete</button>`:''}</td></tr>`; }).join('')}</tbody></table></div>`
+        : `<div class="empty">${S.docs.length ? 'No files match.' : 'No files yet.'}</div>`}
+    </div>`;
+  $('#dq').oninput = debounce(e => { S.docF.q = e.target.value; renderPage(); }, 150);
+  $('#dcat').onchange = e => { S.docF.cat = e.target.value; renderPage(); };
+  $('#dUp').onchange = e => uploadFiles([...e.target.files], $('#upCat').value);
+  const drop = $('#drop');
+  ['dragenter','dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave','drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+  drop.addEventListener('drop', e => uploadFiles([...e.dataTransfer.files], $('#upCat').value));
+  $$('[data-open]', page).forEach(a => a.onclick = e => { e.preventDefault(); openDoc(S.docs.find(d=>d.id===+a.dataset.open)); });
+  $$('[data-cat]', page).forEach(s => s.onchange = async () => { try{ const row = await api.updateDoc(+s.dataset.cat, { category:s.value }); Object.assign(S.docs.find(d=>d.id===row.id), row); }catch(e){ toast(errMsg(e), true); } });
+  $$('[data-del]', page).forEach(b => b.onclick = async () => {
+    const d = S.docs.find(x=>x.id===+b.dataset.del); if(!confirm(`Delete ${d.name}? This can't be undone.`)) return;
+    try{ await api.deleteDoc(d); S.docs = S.docs.filter(x=>x.id!==d.id); S.links = S.links.filter(l=>l.document_id!==d.id); renderPage(); toast('Deleted'); }catch(e){ toast(errMsg(e), true); }
+  });
+}
+
+/* =========================================================================
+   Issues
+   ========================================================================= */
+function renderIssues(page){
+  const list = [...S.issues].sort((a,b)=> (a.status==='Open'?0:1)-(b.status==='Open'?0:1) || a.sort-b.sort || a.id-b.id);
+  page.innerHTML = `
+    <div class="head"><h1>Issues</h1><span class="faint num">${S.issues.filter(i=>i.status==='Open').length} open</span><div class="spacer"></div><button class="btn primary" onclick="editIssue()">Add issue</button></div>
+    <div class="card">${list.length ? `<div class="tbl-wrap page-tbl"><table>
+      <thead><tr><th>Issue</th><th>Affects</th><th>Action</th><th>Owner</th><th>Status</th></tr></thead>
+      <tbody>${list.map(i=>`<tr class="click" onclick="editIssue(${i.id})"><td style="min-width:260px"><b>${esc(i.title)}</b>${i.detail?`<div class="muted">${esc(i.detail)}</div>`:''}</td>
+        <td class="muted" style="min-width:120px">${esc(i.affects)}</td><td style="min-width:220px">${esc(i.action)}</td><td class="nowrap">${esc(nameOf(i.owner))}</td><td>${`<span class="st st-${esc(i.status)}">${esc(i.status)}</span>`}</td></tr>`).join('')}</tbody></table></div>`
+      : '<div class="empty">No issues.</div>'}</div>`;
+}
+function editIssue(id){
+  const x = id ? S.issues.find(i=>i.id===id) : { title:'', detail:'', affects:'', action:'', owner:null, status:'Open' };
+  modal(id ? 'Edit issue' : 'Add issue', `
+    <label class="f">Issue<input class="in" id="iT" value="${esc(x.title)}"></label>
+    <label class="f">Detail<textarea class="in" id="iD" style="min-height:80px">${esc(x.detail)}</textarea></label>
+    <label class="f">Affects<input class="in" id="iA" value="${esc(x.affects)}" placeholder="e.g. Q18, RQ12"></label>
+    <label class="f">Action<textarea class="in" id="iAc" style="min-height:60px">${esc(x.action)}</textarea></label>
+    <div class="row"><label class="f">Owner<select class="in" id="iO">${opt('','Nobody',x.owner||'')}${S.members.filter(m=>m.active).map(m=>opt(m.email,m.name||m.email,x.owner||'')).join('')}</select></label>
+    <label class="f">Status<select class="in" id="iS">${['Open','Resolved','Note'].map(s=>opt(s,s,x.status)).join('')}</select></label></div>`,
+    [ ...(id ? [['Delete', async () => { if(!confirm('Delete this issue?')) return false; await api.deleteIssue(id); S.issues = S.issues.filter(i=>i.id!==id); renderPage(); }, false, true]] : []),
+      ['Cancel'],
+      ['Save', async () => {
+        const title = $('#iT').value.trim(); if(!title){ $('#iT').focus(); return false; }
+        const row = await api.saveIssue({ ...(id?{id}:{}), title, detail:$('#iD').value.trim()||null, affects:$('#iA').value.trim()||null, action:$('#iAc').value.trim()||null, owner:$('#iO').value||null, status:$('#iS').value });
+        const k = S.issues.findIndex(i=>i.id===row.id); if(k>=0) S.issues[k] = row; else S.issues.push(row); renderPage();
+      }, true] ]);
+}
+
+/* =========================================================================
+   Key dates
+   ========================================================================= */
+function renderDates(page){
+  const list = [...S.dates].sort((a,b)=> (a.on_date&&b.on_date ? a.on_date.localeCompare(b.on_date) : (a.on_date?-1:b.on_date?1:0)) || a.sort-b.sort);
+  page.innerHTML = `
+    <div class="head"><h1>Key dates</h1><div class="spacer"></div>${isAdmin()?'<button class="btn" onclick="editSettings()">Response details</button><button class="btn primary" onclick="editDate()">Add date</button>':''}</div>
+    <div class="card">${list.length ? `<div class="tbl-wrap"><table>
+      <thead><tr><th>Date</th><th class="r">Days</th><th>What</th><th>Source</th></tr></thead>
+      <tbody>${list.map(k => { const n = k.on_date ? daysUntil(k.on_date) : null;
+        return `<tr class="${isAdmin()?'click':''}" ${isAdmin()?`onclick="editDate(${k.id})"`:''}><td class="nowrap num">${k.on_date ? fmtDate(k.on_date, true) : esc(k.on_text)}</td>
+        <td class="r num ${n!==null&&n<0?'faint':''}">${n===null?'':n===0?'Today':n<0?'Passed':n}</td><td>${esc(k.label)}</td><td class="muted">${esc(k.source)}</td></tr>`; }).join('')}</tbody></table></div>`
+      : '<div class="empty">No dates.</div>'}</div>`;
+}
+function editDate(id){
+  const x = id ? S.dates.find(k=>k.id===id) : { on_date:'', on_text:'', label:'', source:'' };
+  modal(id ? 'Edit date' : 'Add date', `
+    <div class="row"><label class="f">Date<input class="in" type="date" id="kD" value="${esc(x.on_date||'')}"></label>
+    <label class="f">Or roughly<input class="in" id="kT" value="${esc(x.on_text||'')}" placeholder="e.g. Feb 2027"></label></div>
+    <label class="f">What<input class="in" id="kL" value="${esc(x.label)}"></label>
+    <label class="f">Source<input class="in" id="kS" value="${esc(x.source||'')}"></label>`,
+    [ ...(id ? [['Delete', async () => { if(!confirm('Delete this date?')) return false; await api.deleteDate(id); S.dates = S.dates.filter(k=>k.id!==id); renderPage(); }, false, true]] : []),
+      ['Cancel'],
+      ['Save', async () => {
+        const label = $('#kL').value.trim(); if(!label){ $('#kL').focus(); return false; }
+        const row = await api.saveDate({ ...(id?{id}:{}), on_date:$('#kD').value||null, on_text:$('#kT').value.trim()||null, label, source:$('#kS').value.trim()||null, sort:x.sort||0 });
+        const k = S.dates.findIndex(i=>i.id===row.id); if(k>=0) S.dates[k] = row; else S.dates.push(row); renderPage();
+      }, true] ]);
+}
+function editSettings(){
+  modal('Response details', `
+    <label class="f">RFP name<input class="in" id="sT" value="${esc(S.settings.rfp_title||'')}"></label>
+    <label class="f">Client<input class="in" id="sC" value="${esc(S.settings.client||'')}"></label>
+    <label class="f">Response due<input class="in" type="date" id="sD" value="${esc(S.settings.due_date||'')}"></label>`,
+    [['Cancel'], ['Save', async () => {
+      const v = { rfp_title:$('#sT').value.trim(), client:$('#sC').value.trim(), due_date:$('#sD').value||null };
+      for(const [k,val] of Object.entries(v)){ if((S.settings[k]||null)!==(val||null)){ await api.saveSetting(k, val); S.settings[k] = val; } }
+      renderPage();
+    }, true]]);
+}
+
+/* =========================================================================
+   Team
+   ========================================================================= */
+function renderTeam(page){
+  const by = e => S.items.filter(i=>i.owner===e);
+  page.innerHTML = `
+    <div class="head"><h1>Team</h1><div class="spacer"></div>${isAdmin()?'<button class="btn primary" onclick="addPerson()">Add person</button>':''}</div>
+    <div class="card"><div class="tbl-wrap"><table>
+      <thead><tr><th>Name</th><th>Email</th><th>Role</th><th class="r">Items</th><th class="r">Approved</th><th class="hide-sm">Last seen</th>${isAdmin()?'<th></th>':''}</tr></thead>
+      <tbody>${S.members.map(m => { const mine = by(m.email);
+        const roles = isApprover() ? ['editor','admin','approver'] : (m.role==='approver' ? ['approver'] : ['editor','admin']);
+        return `<tr><td class="nowrap"><b>${esc(m.name||'')}</b>${m.active?'':' <span class="faint">Removed</span>'}</td><td class="nowrap muted">${esc(m.email)}</td>
+          <td class="nowrap">${isAdmin() && m.email!==S.user.email ? `<select class="in" data-role="${esc(m.email)}" style="height:30px;font-size:12.5px" ${roles.length<2?'disabled':''}>${roles.map(r=>opt(r,roleName(r),m.role)).join('')}</select>` : esc(roleName(m.role))}</td>
+          <td class="r num">${mine.length}</td><td class="r num">${mine.filter(i=>i.status==='approved').length}</td>
+          <td class="nowrap hide-sm faint">${m.last_seen ? fmtWhen(m.last_seen) : 'Never'}</td>
+          ${isAdmin() ? `<td class="r nowrap">${m.email!==S.user.email && (m.role!=='approver'||isApprover()) ? `<button class="btn link ${m.active?'danger':''}" data-act="${esc(m.email)}">${m.active?'Remove':'Restore'}</button>` : ''}</td>` : ''}</tr>`; }).join('')}</tbody></table></div></div>`;
+  $$('[data-role]', page).forEach(s => s.onchange = async () => { try{ const row = await api.updateMember(s.dataset.role, { role:s.value }); Object.assign(member(row.email)||{}, row); toast('Saved'); }catch(e){ toast(errMsg(e), true); renderPage(); } });
+  $$('[data-act]', page).forEach(b => b.onclick = async () => { const m = member(b.dataset.act); try{ const row = await api.updateMember(m.email, { active:!m.active }); Object.assign(m, row); renderPage(); }catch(e){ toast(errMsg(e), true); } });
+}
+function addPerson(){
+  modal('Add person', `
+    <label class="f">Name<input class="in" id="pN"></label>
+    <label class="f">PMA email<input class="in" id="pE" type="email" placeholder="name@pmaglobal.co"></label>
+    <label class="f">Role<select class="in" id="pR">${['editor','admin'].concat(isApprover()?['approver']:[]).map(r=>opt(r,roleName(r),'editor')).join('')}</select></label>
+    ${DEMO ? '' : '<div class="muted">Then create their login in Supabase (Authentication, Users, Add user) with the same email.</div>'}`,
+    [['Cancel'], ['Add', async () => {
+      const email = $('#pE').value.trim().toLowerCase(); if(!email){ $('#pE').focus(); return false; }
+      await api.addMember({ email, name:$('#pN').value.trim()||null, role:$('#pR').value });
+      S.members = await api.reload('members'); renderPage();
+    }, true]]);
+}
+
+/* =========================================================================
+   Account
+   ========================================================================= */
+function openAccount(){
+  modal('Account', `<div><b>${esc(S.user.name||'')}</b><div class="muted">${esc(S.user.email)} · ${esc(roleName(S.user.role))}</div></div>
+    ${DEMO ? '' : `<label class="f">New password<input class="in" type="password" id="npw" autocomplete="new-password"></label>
+    <label class="f">Confirm new password<input class="in" type="password" id="npw2" autocomplete="new-password"></label>`}`,
+    [['Sign out', async () => { await api.signOut(); location.hash=''; location.reload(); }, false],
+     ...(DEMO ? [['Close']] : [['Change password', async () => {
+        const a = $('#npw').value, b = $('#npw2').value;
+        if(a.length < 10){ toast('Use at least 10 characters', true); return false; }
+        if(a !== b){ toast("The passwords don't match", true); return false; }
+        await api.changePassword(a); toast('Password changed');
+      }, true]])]);
+}
+
+/* =========================================================================
+   Build the response workbook
+   ========================================================================= */
+// Where each kind of answer goes in the client's workbook: the sheet whose name starts with
+// the number, matched to the row whose column A holds the item's ref.
+const EXPORT_MAP = {
+  Question:    { sheet:'11', cols:{ E:'response', F:'attachment_ref' } },
+  Requirement: { sheet:'12', cols:{ F:'compliance', G:'response' } },
+  Rate:        { sheet:'13', cols:{ E:'rate_aud', F:'rate_nzd', G:'response' } }
+};
+let excelLoading = null;
+function loadExcel(){
+  if(window.ExcelJS) return Promise.resolve();
+  return excelLoading ||= new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js'; s.onload = res; s.onerror = () => { excelLoading = null; rej(new Error('Could not load the spreadsheet tool. Check your connection.')); }; document.head.appendChild(s); });
+}
+function openExport(){
+  const packs = S.docs.filter(d => /\.xlsx$/i.test(d.name));
+  const ex = S.items.filter(i=>EXPORT_MAP[i.type]);
+  const ok = ex.filter(i=>i.status==='approved').length;
+  modal('Build response workbook', `
+    <div class="muted">Writes answers into the client's workbook: questions into tab 11, compliance into tab 12, rates into tab 13. Tabs 6 and 14 and the attachments are done by hand.</div>
+    <label class="f">Client workbook<select class="in" id="xSrc">${packs.map(d=>opt(String(d.id), d.name, String((packs.find(p=>p.category==='Client pack')||packs[0]||{}).id))).join('')}<option value="local">Choose a file from this computer</option></select></label>
+    <input type="file" id="xFile" accept=".xlsx" class="hidden">
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="xApproved" checked> Approved answers only <span class="faint">(${ok} of ${ex.length})</span></label>
+    <div id="xOut"></div>`,
+    [['Close'], ['Build workbook', async () => { await buildWorkbook(); return false; }, true]]);
+  const src = $('#xSrc'), file = $('#xFile');
+  const sync = () => file.classList.toggle('hidden', src.value!=='local');
+  src.onchange = sync; sync();
+}
+async function buildWorkbook(){
+  const out = $('#xOut'); out.innerHTML = '<div class="muted">Building…</div>';
+  const src = $('#xSrc').value; const onlyApproved = $('#xApproved').checked;
+  let buf, srcName;
+  if(src==='local'){ const f = $('#xFile').files[0]; if(!f){ out.innerHTML = '<div class="err">Choose the client workbook first.</div>'; return; } buf = await f.arrayBuffer(); srcName = f.name; }
+  else { const d = S.docs.find(x=>String(x.id)===src); const b = await api.docBlob(d); buf = await b.arrayBuffer(); srcName = d.name; }
+  await loadExcel();
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf);
+  const res = writeAnswers(wb, onlyApproved);
+  const blob = new Blob([await wb.xlsx.writeBuffer()], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const name = srcName.replace(/\.xlsx$/i,'') + ` - PMA response ${iso(new Date())}.xlsx`;
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  const atts = S.items.filter(i=>i.type==='Attachment');
+  out.innerHTML = `<div class="ok">Downloaded ${esc(name)}</div>
+    <div>${res.written} answers written.${res.skipped.length ? ` ${res.skipped.length} not approved, left blank: <span class="muted">${res.skipped.map(esc).join(', ')}</span>` : ''}</div>
+    ${res.missing.length ? `<div class="err">Not found in the workbook: ${res.missing.map(esc).join(', ')}</div>` : ''}
+    ${atts.length ? `<div><div class="sec-t" style="margin:6px 0">Attachments</div>${atts.map(i => { const docs = S.links.filter(l=>l.item_id===i.id).map(l=>S.docs.find(d=>d.id===l.document_id)?.name).filter(Boolean);
+      return `<div>${esc(i.ref)} ${esc(i.item)}: ${docs.length ? `<span class="muted">${docs.map(esc).join(', ')}</span>` : '<span class="err">no file linked</span>'}</div>`; }).join('')}</div>` : ''}`;
+}
+// ExcelJS sorts cell addresses as text when it writes validations, which can write overlapping
+// dropdown ranges that Excel then "repairs". Collapse them into column ranges first.
+function fixValidations(wb){
+  for(const ws of wb.worksheets){
+    const m = ws.dataValidations && ws.dataValidations.model; if(!m) continue;
+    const cells = Object.keys(m).filter(k => /^[A-Z]+\d+$/.test(k)); if(!cells.length) continue;
+    const out = {}; Object.keys(m).filter(k => !cells.includes(k)).forEach(k => out[k] = m[k]);
+    const groups = {};
+    for(const k of cells){ const [, c, r] = k.match(/^([A-Z]+)(\d+)$/); const key = c + '|' + JSON.stringify(m[k]); (groups[key] ||= { c, v:m[k], rows:[] }).rows.push(+r); }
+    for(const g of Object.values(groups)){
+      g.rows.sort((a, b) => a - b); let s = g.rows[0], p = s;
+      const emit = () => { out[s === p ? g.c + s : `${g.c}${s}:${g.c}${p}`] = g.v; };
+      for(const r of g.rows.slice(1)){ if(r === p + 1) p = r; else { emit(); s = p = r; } }
+      emit();
+    }
+    ws.dataValidations.model = out;
+  }
+}
+function writeAnswers(wb, onlyApproved){
+  fixValidations(wb);
+  const res = { written:0, skipped:[], missing:[] };
+  for(const [type, map] of Object.entries(EXPORT_MAP)){
+    const ws = wb.worksheets.find(w => w.name.trim().startsWith(map.sheet + '.'));
+    const items = S.items.filter(i=>i.type===type);
+    if(!ws){ res.missing.push(...items.map(i=>i.ref)); continue; }
+    const rows = {};
+    ws.eachRow((row, n) => { const v = row.getCell('A').value; const ref = String(v && v.richText ? v.richText.map(t=>t.text).join('') : v ?? '').trim(); if(ref) rows[ref] = row; });
+    for(const it of items){
+      const row = rows[it.ref];
+      if(!row){ res.missing.push(it.ref); continue; }
+      if(onlyApproved && it.status!=='approved'){ if(ANSWER_KEYS.some(k=>it[k]!==null && it[k]!==undefined && it[k]!=='')) res.skipped.push(it.ref); continue; }
+      let any = false;
+      for(const [col, key] of Object.entries(map.cols)){
+        let v = it[key]; if(v===null || v===undefined || v==='') continue;
+        if(key==='rate_aud' || key==='rate_nzd') v = Number(v);
+        row.getCell(col).value = v; any = true;
+      }
+      if(any) res.written++;
+    }
+  }
+  return res;
+}
+
+/* =========================================================================
+   Modal
+   ========================================================================= */
+function modal(title, body, buttons){
+  const host = $('#modalHost');
+  host.innerHTML = `<div class="modal-bg"><div class="modal" role="dialog" aria-label="${esc(title)}"><div class="modal-h"><h2>${esc(title)}</h2></div>
+    <div class="modal-b">${body}</div><div class="modal-f">${buttons.map((b,i)=>`<button class="btn ${b[2]?'primary':''} ${b[3]?'danger':''}" data-b="${i}" ${b[3]?'style="margin-right:auto"':''}>${esc(b[0])}</button>`).join('')}</div></div></div>`;
+  const close = () => { host.innerHTML = ''; };
+  $('.modal-bg', host).onclick = e => { if(e.target.classList.contains('modal-bg')) close(); };
+  $$('[data-b]', host).forEach(el => el.onclick = async () => {
+    const fn = buttons[+el.dataset.b][1]; if(!fn){ close(); return; }
+    $$('[data-b]', host).forEach(x=>x.disabled=true);
+    try{ const r = await fn(); if(r!==false) close(); }
+    catch(e){ toast(errMsg(e), true); }
+    $$('[data-b]', host).forEach(x=>x.disabled=false);
+  });
+  const first = $('.modal-b input, .modal-b textarea, .modal-b select', host); if(first && !('ontouchstart' in window)) setTimeout(()=>first.focus(), 20);
+}
+
+/* =========================================================================
+   Sign in and start
+   ========================================================================= */
+function signInScreen(msg){
+  $('#app').innerHTML = `<div class="signin"><div class="card">
+    <div class="card-h"><h2>PMA RFP hub</h2></div>
+    <form class="card-b" id="si">
+      ${CFG.microsoft ? `<button type="button" class="btn" id="ms" style="height:40px">Sign in with Microsoft</button><div class="or">or</div>` : ''}
+      <label class="f">PMA email<input class="in" type="email" id="em" autocomplete="username" required></label>
+      <label class="f">Password<input class="in" type="password" id="pw" autocomplete="current-password" required></label>
+      <button class="btn primary" type="submit" style="height:40px">Sign in</button>
+      <div id="siMsg" class="${msg?'err':''}">${esc(msg||'')}</div>
+    </form></div></div>`;
+  $('#si').onsubmit = async e => {
+    e.preventDefault(); const b = $('button[type=submit]', e.target); b.disabled = true; $('#siMsg').textContent = '';
+    try{ await api.signIn($('#em').value.trim(), $('#pw').value); await start(); }
+    catch(err){ b.disabled = false; $('#siMsg').className = 'err'; $('#siMsg').textContent = /invalid/i.test(errMsg(err)) ? 'Wrong email or password.' : errMsg(err); }
+  };
+  if($('#ms')) $('#ms').onclick = () => api.signInMicrosoft().catch(e => { $('#siMsg').className='err'; $('#siMsg').textContent = errMsg(e); });
+}
+function notMember(email){
+  $('#app').innerHTML = `<div class="signin"><div class="card"><div class="card-h"><h2>PMA RFP hub</h2></div><div class="card-b">
+    <div>${esc(email)} isn't on the team for this hub. Ask an admin to add you.</div>
+    <button class="btn" id="so">Sign out</button></div></div></div>`;
+  $('#so').onclick = async () => { await api.signOut(); location.reload(); };
+}
+let subscribed = false;
+async function start(){
+  try{
+    const session = await api.session();
+    if(!session){ signInScreen(); return; }
+    const me = await api.touch();
+    if(!me.member){ notMember(me.email); return; }
+    S.user = me;
+    setData(await api.loadAll());
+    S.user.name = member(me.email)?.name || me.name;
+    shell();
+    if(!subscribed){ api.subscribe(onRemote); subscribed = true; }
+    window.onhashchange = route;
+    route();
+  }catch(e){ console.error(e); signInScreen(errMsg(e)); }
+}
+window.addEventListener('beforeunload', e => { if(S.panel && S.panel.dirty){ e.preventDefault(); e.returnValue = ''; } });
+start();
+</script>
+</body>
+</html>

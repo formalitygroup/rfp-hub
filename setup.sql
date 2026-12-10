@@ -1,0 +1,452 @@
+-- PMA RFP hub: database setup
+-- Run once in the Supabase SQL editor (Project > SQL editor > New query > paste > Run).
+-- Safe to re-run: it only creates what is missing and replaces functions and policies.
+-- After this, run your RFP's seed file (kept outside this repo) to add the people and items.
+
+create extension if not exists pgcrypto;
+
+-- ---------------------------------------------------------------------------
+-- Settings
+-- ---------------------------------------------------------------------------
+create table if not exists public.settings (
+  key   text primary key,
+  value text
+);
+insert into public.settings (key, value) values
+  ('allowed_domains', 'pmaglobal.co'),
+  ('rfp_title', 'RFP'),
+  ('client', ''),
+  ('due_date', null)
+on conflict (key) do nothing;
+
+-- ---------------------------------------------------------------------------
+-- People
+-- ---------------------------------------------------------------------------
+create table if not exists public.members (
+  email      text primary key,
+  name       text,
+  role       text not null default 'editor' check (role in ('editor', 'admin', 'approver')),
+  active     boolean not null default true,
+  last_seen  timestamptz,
+  added_by   text,
+  created_at timestamptz not null default now()
+);
+
+create or replace function public.me() returns text
+language sql stable as $$
+  select lower(coalesce(auth.jwt() ->> 'email', ''))
+$$;
+
+create or replace function public.email_allowed(e text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1
+    from unnest(string_to_array(coalesce((select value from settings where key = 'allowed_domains'), ''), ',')) d
+    where lower(e) like '%@' || lower(trim(d))
+  )
+$$;
+
+create or replace function public.my_role() returns text
+language sql stable security definer set search_path = public as $$
+  select role from members
+  where email = public.me() and active and public.email_allowed(public.me())
+$$;
+
+create or replace function public.is_member() returns boolean
+language sql stable as $$ select public.my_role() is not null $$;
+
+create or replace function public.is_admin() returns boolean
+language sql stable as $$ select public.my_role() in ('admin', 'approver') $$;
+
+create or replace function public.is_approver() returns boolean
+language sql stable as $$ select public.my_role() = 'approver' $$;
+
+-- Who can change whom. Only an approver can make or remove an approver,
+-- so nobody can promote themselves past Tia.
+create or replace function public.members_guard() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op in ('INSERT', 'UPDATE') then
+    new.email := lower(trim(new.email));
+    if not public.email_allowed(new.email) then
+      raise exception 'Only % addresses can be added', (select value from settings where key = 'allowed_domains');
+    end if;
+  end if;
+
+  -- Setup scripts run as the database owner with no signed-in user: allow them.
+  if public.me() = '' then
+    return coalesce(new, old);
+  end if;
+
+  if tg_op = 'UPDATE' and new.email = public.me()
+     and new.role is not distinct from old.role and new.active is not distinct from old.active
+     and new.email = old.email then
+    return new;  -- your own name and last seen
+  end if;
+
+  if not public.is_admin() then
+    raise exception 'Only an admin can change the team';
+  end if;
+
+  if (tg_op = 'INSERT' and new.role = 'approver')
+     or (tg_op = 'UPDATE' and (new.role = 'approver' or old.role = 'approver') and new.role is distinct from old.role)
+     or (tg_op = 'DELETE' and old.role = 'approver') then
+    if not public.is_approver() then
+      raise exception 'Only the approver can change who approves';
+    end if;
+  end if;
+
+  if tg_op = 'INSERT' then
+    new.added_by := public.me();
+  end if;
+  return coalesce(new, old);
+end $$;
+
+drop trigger if exists members_guard on public.members;
+create trigger members_guard before insert or update or delete on public.members
+  for each row execute function public.members_guard();
+
+-- Called by the site after sign-in: records the name Microsoft gives and the visit.
+create or replace function public.touch_me() returns json
+language plpgsql security definer set search_path = public as $$
+declare
+  m members;
+  n text := nullif(coalesce(auth.jwt() -> 'user_metadata' ->> 'full_name', auth.jwt() -> 'user_metadata' ->> 'name'), '');
+begin
+  update members set last_seen = now(), name = coalesce(name, n)
+  where email = public.me() and active and public.email_allowed(email)
+  returning * into m;
+  if m.email is null then
+    return json_build_object('member', false, 'email', public.me());
+  end if;
+  return json_build_object('member', true, 'email', m.email, 'name', m.name, 'role', m.role);
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- RFP items: every question, requirement, rate line, data tab and attachment
+-- ---------------------------------------------------------------------------
+create table if not exists public.items (
+  id             bigint generated always as identity primary key,
+  ref            text not null unique,
+  type           text not null check (type in ('Question', 'Requirement', 'Rate', 'Data', 'Attachment')),
+  section        text,
+  item           text not null,
+  guidance       text,
+  priority       text,
+  where_goes     text,
+  sort           integer not null default 0,
+  owner          text references public.members (email) on update cascade on delete set null,
+  due            date,
+  status         text not null default 'not_started'
+                 check (status in ('not_started', 'drafting', 'for_approval', 'changes_requested', 'approved')),
+  response       text,
+  compliance     text check (compliance in ('Comply', 'Partially comply', 'Do not comply')),
+  rate_aud       numeric,
+  rate_nzd       numeric,
+  attachment_ref text,
+  notes          text,
+  approved_by    text,
+  approved_at    timestamptz,
+  updated_by     text,
+  updated_at     timestamptz not null default now(),
+  created_at     timestamptz not null default now()
+);
+create index if not exists items_status on public.items (status);
+create index if not exists items_owner on public.items (owner);
+
+create table if not exists public.activity (
+  id         bigint generated always as identity primary key,
+  at         timestamptz not null default now(),
+  actor      text,
+  item_id    bigint references public.items (id) on delete cascade,
+  action     text not null,
+  detail     text,
+  snapshot   jsonb
+);
+create index if not exists activity_item on public.activity (item_id, at desc);
+create index if not exists activity_at on public.activity (at desc);
+
+create or replace function public.item_snapshot(i public.items) returns jsonb
+language sql immutable as $$
+  select jsonb_build_object('response', i.response, 'compliance', i.compliance,
+    'rate_aud', i.rate_aud, 'rate_nzd', i.rate_nzd, 'attachment_ref', i.attachment_ref)
+$$;
+
+-- The approval rules live here, in the database, so the site can't get around them.
+create or replace function public.items_guard() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  content_changed boolean;
+  setup boolean := public.me() = '';
+begin
+  if tg_op = 'INSERT' then
+    if not setup and not public.is_admin() then
+      raise exception 'Only an admin can add items';
+    end if;
+    if new.status = 'approved' and not setup then
+      raise exception 'New items cannot start approved';
+    end if;
+    new.updated_by := nullif(public.me(), '');
+    return new;
+  end if;
+
+  if setup then
+    return new;
+  end if;
+
+  if (new.ref, new.type, new.section, new.item, new.guidance, new.priority, new.where_goes, new.sort)
+     is distinct from (old.ref, old.type, old.section, old.item, old.guidance, old.priority, old.where_goes, old.sort)
+     and not public.is_admin() then
+    raise exception 'Only an admin can change what an item asks';
+  end if;
+
+  content_changed := public.item_snapshot(new) is distinct from public.item_snapshot(old);
+
+  -- Approving and sending back belong to the approver alone.
+  if new.status in ('approved', 'changes_requested') and new.status is distinct from old.status
+     and not public.is_approver() then
+    raise exception 'Only the approver can approve or send back an item';
+  end if;
+
+  -- An approved answer that changes is no longer approved, whoever changes it.
+  if old.status = 'approved' and new.status = 'approved' and content_changed then
+    new.status := 'drafting';
+  end if;
+
+  if new.status = 'approved' and old.status is distinct from 'approved' then
+    new.approved_by := public.me();
+    new.approved_at := now();
+  elsif new.status = 'approved' then
+    new.approved_by := old.approved_by;
+    new.approved_at := old.approved_at;
+  else
+    new.approved_by := null;
+    new.approved_at := null;
+  end if;
+
+  -- Typing into a blank item starts the draft.
+  if old.status = 'not_started' and new.status = 'not_started' and content_changed then
+    new.status := 'drafting';
+  end if;
+
+  new.updated_by := public.me();
+  new.updated_at := now();
+  return new;
+end $$;
+
+drop trigger if exists items_guard on public.items;
+create trigger items_guard before insert or update on public.items
+  for each row execute function public.items_guard();
+
+create or replace function public.items_log() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  who text := nullif(public.me(), '');
+begin
+  if who is null then return new; end if;
+  if new.status is distinct from old.status then
+    insert into activity (actor, item_id, action, detail, snapshot)
+    values (who, new.id, 'status', old.status || '>' || new.status,
+            case when new.status in ('for_approval', 'approved') then public.item_snapshot(new) end);
+  elsif public.item_snapshot(new) is distinct from public.item_snapshot(old) then
+    -- One entry per person per item per 10 minutes, so typing doesn't flood the feed.
+    if not exists (select 1 from activity where item_id = new.id and actor = who and action = 'edit'
+                   and at > now() - interval '10 minutes') then
+      insert into activity (actor, item_id, action) values (who, new.id, 'edit');
+    end if;
+  end if;
+  if new.owner is distinct from old.owner then
+    insert into activity (actor, item_id, action, detail) values (who, new.id, 'owner', new.owner);
+  end if;
+  if new.due is distinct from old.due then
+    insert into activity (actor, item_id, action, detail) values (who, new.id, 'due', new.due::text);
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists items_log on public.items;
+create trigger items_log after update on public.items
+  for each row execute function public.items_log();
+
+-- ---------------------------------------------------------------------------
+-- Comments
+-- ---------------------------------------------------------------------------
+create table if not exists public.comments (
+  id         bigint generated always as identity primary key,
+  item_id    bigint not null references public.items (id) on delete cascade,
+  author     text not null default public.me(),
+  body       text not null check (length(trim(body)) > 0),
+  created_at timestamptz not null default now()
+);
+create index if not exists comments_item on public.comments (item_id, created_at);
+
+create or replace function public.comments_log() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  new.author := public.me();
+  insert into activity (actor, item_id, action, detail) values (new.author, new.item_id, 'comment', left(new.body, 140));
+  return new;
+end $$;
+drop trigger if exists comments_log on public.comments;
+create trigger comments_log before insert on public.comments
+  for each row execute function public.comments_log();
+
+-- ---------------------------------------------------------------------------
+-- Documents (files live in the private storage bucket rfp-docs)
+-- ---------------------------------------------------------------------------
+create table if not exists public.documents (
+  id          bigint generated always as identity primary key,
+  name        text not null,
+  path        text not null unique,
+  size        bigint,
+  mime        text,
+  category    text,
+  notes       text,
+  uploaded_by text not null default public.me(),
+  created_at  timestamptz not null default now()
+);
+
+create table if not exists public.doc_links (
+  document_id bigint not null references public.documents (id) on delete cascade,
+  item_id     bigint not null references public.items (id) on delete cascade,
+  primary key (document_id, item_id)
+);
+
+create or replace function public.documents_log() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  new.uploaded_by := public.me();
+  insert into activity (actor, action, detail) values (new.uploaded_by, 'upload', new.name);
+  return new;
+end $$;
+drop trigger if exists documents_log on public.documents;
+create trigger documents_log before insert on public.documents
+  for each row execute function public.documents_log();
+
+-- ---------------------------------------------------------------------------
+-- Issues and key dates
+-- ---------------------------------------------------------------------------
+create table if not exists public.issues (
+  id         bigint generated always as identity primary key,
+  title      text not null,
+  detail     text,
+  affects    text,
+  action     text,
+  owner      text references public.members (email) on update cascade on delete set null,
+  status     text not null default 'Open' check (status in ('Open', 'Resolved', 'Note')),
+  sort       integer not null default 0,
+  created_by text default public.me(),
+  updated_at timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.key_dates (
+  id      bigint generated always as identity primary key,
+  on_date date,
+  on_text text,
+  label   text not null,
+  source  text,
+  sort    integer not null default 0
+);
+
+-- ---------------------------------------------------------------------------
+-- Row level security: members only, for everything
+-- ---------------------------------------------------------------------------
+alter table public.settings  enable row level security;
+alter table public.members   enable row level security;
+alter table public.items     enable row level security;
+alter table public.activity  enable row level security;
+alter table public.comments  enable row level security;
+alter table public.documents enable row level security;
+alter table public.doc_links enable row level security;
+alter table public.issues    enable row level security;
+alter table public.key_dates enable row level security;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['settings','members','items','activity','comments','documents','doc_links','issues','key_dates'] loop
+    execute format('drop policy if exists %I on public.%I', t || '_read', t);
+    execute format('create policy %I on public.%I for select to authenticated using (public.is_member())', t || '_read', t);
+  end loop;
+end $$;
+
+drop policy if exists settings_write on public.settings;
+create policy settings_write on public.settings for update to authenticated
+  using (public.is_admin()) with check (public.is_admin() and key <> 'allowed_domains');
+
+drop policy if exists members_write on public.members;
+create policy members_write on public.members for all to authenticated
+  using (public.is_member()) with check (public.is_member());
+
+drop policy if exists items_update on public.items;
+create policy items_update on public.items for update to authenticated
+  using (public.is_member()) with check (public.is_member());
+drop policy if exists items_insert on public.items;
+create policy items_insert on public.items for insert to authenticated with check (public.is_admin());
+drop policy if exists items_delete on public.items;
+create policy items_delete on public.items for delete to authenticated using (public.is_admin());
+
+drop policy if exists comments_insert on public.comments;
+create policy comments_insert on public.comments for insert to authenticated with check (public.is_member());
+drop policy if exists comments_delete on public.comments;
+create policy comments_delete on public.comments for delete to authenticated
+  using (public.is_member() and (author = public.me() or public.is_admin()));
+
+drop policy if exists documents_insert on public.documents;
+create policy documents_insert on public.documents for insert to authenticated with check (public.is_member());
+drop policy if exists documents_update on public.documents;
+create policy documents_update on public.documents for update to authenticated
+  using (public.is_member()) with check (public.is_member());
+drop policy if exists documents_delete on public.documents;
+create policy documents_delete on public.documents for delete to authenticated
+  using (public.is_member() and (uploaded_by = public.me() or public.is_admin()));
+
+drop policy if exists doc_links_write on public.doc_links;
+create policy doc_links_write on public.doc_links for all to authenticated
+  using (public.is_member()) with check (public.is_member());
+
+drop policy if exists issues_write on public.issues;
+create policy issues_write on public.issues for all to authenticated
+  using (public.is_member()) with check (public.is_member());
+
+drop policy if exists key_dates_write on public.key_dates;
+create policy key_dates_write on public.key_dates for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- Nobody signed out sees or changes anything.
+revoke all on all tables in schema public from anon;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+revoke insert, update, delete on public.activity from authenticated;
+grant execute on function public.touch_me() to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- File storage: private bucket, members only, 50 MB a file
+-- ---------------------------------------------------------------------------
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('rfp-docs', 'rfp-docs', false, 52428800)
+on conflict (id) do update set public = false, file_size_limit = 52428800;
+
+drop policy if exists rfp_docs_read on storage.objects;
+create policy rfp_docs_read on storage.objects for select to authenticated
+  using (bucket_id = 'rfp-docs' and public.is_member());
+drop policy if exists rfp_docs_insert on storage.objects;
+create policy rfp_docs_insert on storage.objects for insert to authenticated
+  with check (bucket_id = 'rfp-docs' and public.is_member());
+drop policy if exists rfp_docs_delete on storage.objects;
+create policy rfp_docs_delete on storage.objects for delete to authenticated
+  using (bucket_id = 'rfp-docs' and public.is_member());
+
+-- ---------------------------------------------------------------------------
+-- Live updates for everyone with the hub open
+-- ---------------------------------------------------------------------------
+do $$
+declare t text;
+begin
+  foreach t in array array['items','comments','activity','documents','doc_links','issues','members'] loop
+    if not exists (select 1 from pg_publication_tables
+                   where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end $$;

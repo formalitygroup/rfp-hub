@@ -1,0 +1,9 @@
+# Client RFP content never goes in this repo
+*seed*.sql
+*.xlsx
+*.xls
+*.csv
+*.pdf
+*.docx
+node_modules/
+.DS_Store
