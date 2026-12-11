@@ -175,6 +175,23 @@ label.f .in{color:var(--ink);font-size:13.5px;font-weight:500}
 .bar{height:6px;background:var(--line-2);border-radius:3px;overflow:hidden;min-width:80px}
 .bar i{display:block;height:100%;background:var(--success)}
 
+/* Pricing grids */
+.tabs{display:flex;gap:2px;padding:0 20px;border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs a{display:flex;align-items:center;height:48px;padding:0 10px;color:var(--ink-2);font-weight:600;border-bottom:2px solid transparent;white-space:nowrap}
+.tabs a:hover{color:var(--ink);text-decoration:none}
+.tabs a.on{color:var(--primary);border-bottom-color:var(--primary)}
+.tabs a:focus{outline:none}
+.tabs a:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+.gridbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 20px;border-bottom:1px solid var(--line)}
+.gridbar .spacer{flex:1}
+.cell{width:100%;min-width:78px;height:32px;padding:0 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);text-align:right;font-variant-numeric:tabular-nums;outline:none}
+.cell.txt{text-align:left;min-width:200px}
+.cell:focus{border-color:var(--primary);box-shadow:0 0 0 2px rgba(20,117,176,.25)}
+.cell.bad{border-color:var(--danger)}
+.vol{font-size:11px;color:var(--ink-3);text-align:right;margin-top:2px;font-variant-numeric:tabular-nums}
+td.grp{background:var(--header-row);height:32px;font-size:12px;font-weight:700;color:var(--ink-2)}
+td.tight{padding:6px 6px}
+tfoot td{font-weight:700;border-top:1px solid var(--line);background:var(--header-row);position:sticky;bottom:0}
 @media (max-width:1100px){.grid{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:720px){
   body{font-size:15px}
@@ -188,6 +205,7 @@ label.f .in{color:var(--ink);font-size:13.5px;font-weight:500}
   .nav a{border-bottom:0;border-top:2px solid transparent;font-size:12px;padding:0 6px}
   .nav a.on{border-top-color:var(--primary)}
   .nav a .count{display:none}
+  .nav a{padding:0 3px;font-size:11.5px}
   .wrap{padding:16px 12px 80px}
   .kpi .v{font-size:24px}
   .btn{height:44px}
@@ -238,7 +256,8 @@ const st = s => `<span class="st st-${esc(s)}">${esc(STATUS[s]||s)}</span>`;
    State
    ========================================================================= */
 const S = {
-  user:null, settings:{}, members:[], items:[], issues:[], dates:[], docs:[], links:[], activity:[],
+  user:null, settings:{}, members:[], items:[], issues:[], dates:[], docs:[], links:[], activity:[], grid:[],
+  pricingTab:'rates', posF:{ q:'', type:'' },
   view:'overview', openRef:null, panel:null,
   f:{ q:'', type:'', section:'', status:'', owner:'', priority:'' }, docF:{ q:'', cat:'' }
 };
@@ -266,7 +285,7 @@ function liveApi(){
     async changePassword(password){ return ok(await sb.auth.updateUser({ password })); },
     async touch(){ return ok(await sb.rpc('touch_me')); },
     async loadAll(){
-      const [settings, members, items, issues, dates, docs, links, activity] = await Promise.all([
+      const [settings, members, items, issues, dates, docs, links, activity, grid] = await Promise.all([
         sb.from('settings').select('*'),
         sb.from('members').select('*').order('name'),
         sb.from('items').select('*').order('sort'),
@@ -274,15 +293,17 @@ function liveApi(){
         sb.from('key_dates').select('*').order('sort').order('id'),
         sb.from('documents').select('*').order('created_at', { ascending:false }),
         sb.from('doc_links').select('*'),
-        sb.from('activity').select('*').order('at', { ascending:false }).limit(300)
+        sb.from('activity').select('*').order('at', { ascending:false }).limit(300),
+        sb.from('grid_rows').select('*').order('grid').order('sort')
       ].map(p => p.then(ok)));
-      return { settings, members, items, issues, dates, docs, links, activity };
+      return { settings, members, items, issues, dates, docs, links, activity, grid };
     },
     async reload(table){
       const q = { items:()=>sb.from('items').select('*').order('sort'), members:()=>sb.from('members').select('*').order('name'),
         issues:()=>sb.from('issues').select('*').order('sort').order('id'), key_dates:()=>sb.from('key_dates').select('*').order('sort').order('id'),
         documents:()=>sb.from('documents').select('*').order('created_at',{ascending:false}), doc_links:()=>sb.from('doc_links').select('*'),
-        activity:()=>sb.from('activity').select('*').order('at',{ascending:false}).limit(300), settings:()=>sb.from('settings').select('*') }[table];
+        activity:()=>sb.from('activity').select('*').order('at',{ascending:false}).limit(300), settings:()=>sb.from('settings').select('*'),
+        grid_rows:()=>sb.from('grid_rows').select('*').order('grid').order('sort') }[table];
       return q ? ok(await q()) : null;
     },
     async updateItem(id, patch){ return ok(await sb.from('items').update(patch).eq('id', id).select().single()); },
@@ -311,6 +332,8 @@ function liveApi(){
     async addMember(m){ return ok(await sb.from('members').insert(m).select().single()); },
     async updateMember(email, patch){ return ok(await sb.from('members').update(patch).eq('email', email).select().single()); },
     async saveSetting(key, value){ ok(await sb.from('settings').update({ value }).eq('key', key)); },
+    async setGrid(row_id, field, value){ return ok(await sb.rpc('set_grid_value', { row_id, field, value: value===null ? null : String(value) })); },
+    async copyEstimate(){ return ok(await sb.rpc('copy_estimate')); },
     subscribe(onChange){
       sb.channel('rfp-hub').on('postgres_changes', { event:'*', schema:'public' }, p => onChange(p.table, p)).subscribe();
     }
@@ -329,7 +352,7 @@ function demoApi(){
       {email:'alex@pmaglobal.co',name:'Alex Morgan',role:'admin',active:true,last_seen:now()},
       {email:'tia@pmaglobal.co',name:'Tia',role:'approver',active:true,last_seen:now()},
       {email:'jordan@pmaglobal.co',name:'Jordan Lee',role:'editor',active:true,last_seen:null}],
-    items:[], issues:[], key_dates:[], documents:[], doc_links:[], activity:[], comments:[]
+    items:[], issues:[], key_dates:[], documents:[], doc_links:[], activity:[], comments:[], grid_rows:[]
   };
   let seq = 100;
   const add = (ref,type,section,item,extra={}) => db.items.push(Object.assign({ id:++seq, ref, type, section, item, guidance:null, priority:null, where_goes:null, sort:seq,
@@ -348,6 +371,10 @@ function demoApi(){
   add('D01','Data','Storage','Storage positions needed for current stock',{priority:'Required',where_goes:'Tab 6'});
   add('A01','Attachment','Attachments','Standard rate cards',{priority:'Required',where_goes:'Attach to response'});
   add('A02','Attachment','Attachments','Insurance certificates',{priority:'Required',where_goes:'Attach to response'});
+  add('D02','Data','Delivery','Delivery matrix: rate per consignment by zone and band',{priority:'Required',where_goes:'Tab 14'});
+  [['Metro',[400,300,10,150,10,20]],['Regional',[300,250,8,120,6,10]],['Remote',[40,30,1,10,1,2]]].forEach(([z,vol],i)=>db.grid_rows.push({id:900+i,grid:'matrix',key:z,item_ref:'D02',sort:i,info:{vol},vals:i===0?{b1:9.5,b2:14,carrier:'Sample courier, 1-2 days'}:{},updated_by:null,updated_at:now()}));
+  [['SKU-A','Large crated item','Core','Floor Store',1.6,40,null,64,0,80,0],['SKU-B','Boxed unit','Core','Pallet / Racking',0.12,600,50,72,55,0,0],['SKU-C','Spare part','Spare Part','Pick face, bin location',null,120,null,null,0,0,1]]
+    .forEach(([k,desc,type,storage,cbm,syd,akl,m3,p,f,b],i)=>db.grid_rows.push({id:950+i,grid:'positions',key:k,item_ref:'D01',sort:i,info:{desc,type,storage,cbm,syd,akl,m3,est_pallet:p,est_floor:f,est_bins:b},vals:{},updated_by:null,updated_at:now()}));
   db.issues.push({id:1,title:'Clarification cutoff unclear',detail:'Two different dates in the pack and the emails.',affects:'Key dates',action:'Confirm with the client.',owner:'alex@pmaglobal.co',status:'Open',sort:0,updated_at:now()});
   db.key_dates.push({id:1,on_date:d(2),on_text:null,label:'Clarification questions due',source:'Client pack',sort:0},
     {id:2,on_date:d(12),on_text:null,label:'PMA closes for Christmas',source:'PMA',sort:10},
@@ -369,7 +396,7 @@ function demoApi(){
     async session(){ return { user:{ email:me.email } }; },
     async signIn(){}, async signInMicrosoft(){}, async signOut(){}, async changePassword(){},
     async touch(){ return { member:true, email:me.email, name:me.name, role:me.role }; },
-    async loadAll(){ return copy({ settings:db.settings, members:db.members, items:db.items, issues:db.issues, dates:db.key_dates, docs:db.documents, links:db.doc_links, activity:db.activity }); },
+    async loadAll(){ return copy({ settings:db.settings, members:db.members, items:db.items, issues:db.issues, dates:db.key_dates, docs:db.documents, links:db.doc_links, activity:db.activity, grid:db.grid_rows }); },
     async reload(t){ return copy(db[t]); },
     async updateItem(id, patch){
       const old = db.items.find(i=>i.id===id); const n = Object.assign({}, old, patch);
@@ -406,6 +433,16 @@ function demoApi(){
     async addMember(m){ if(me.role==='editor') throw new Error('Only an admin can change the team'); if(!/@pmaglobal\.co$/i.test(m.email)) throw new Error('Only pmaglobal.co addresses can be added'); if(m.role==='approver' && me.role!=='approver') throw new Error('Only the approver can change who approves'); db.members.push(Object.assign({active:true,last_seen:null},m,{email:m.email.toLowerCase()})); fire('members'); },
     async updateMember(email, patch){ const m=db.members.find(x=>x.email===email); if(me.role==='editor') throw new Error('Only an admin can change the team'); if(('role' in patch) && (patch.role==='approver'||m.role==='approver') && patch.role!==m.role && me.role!=='approver') throw new Error('Only the approver can change who approves'); Object.assign(m, patch); fire('members'); return copy(m); },
     async saveSetting(key, value){ db.settings.find(s=>s.key===key).value=value; fire('settings'); },
+    async setGrid(row_id, field, value){
+      const r = db.grid_rows.find(x=>x.id===row_id); let v = value===null ? null : String(value).trim();
+      if(!v) delete r.vals[field];
+      else if(field==='comment'||field==='carrier') r.vals[field] = v;
+      else { const n = Number(v.replace(/[$,]/g,'')); if(isNaN(n)) throw new Error('Enter a number'); r.vals[field] = n; }
+      r.updated_by = me.email; r.updated_at = now();
+      const it = db.items.find(i=>i.ref===r.item_ref); if(it && ['approved','not_started'].includes(it.status)){ log('status', it.id, it.status+'>drafting'); it.status='drafting'; it.approved_by=null; it.approved_at=null; fire('items'); }
+      fire('grid_rows'); return copy(r);
+    },
+    async copyEstimate(){ let n=0; db.grid_rows.filter(r=>r.grid==='positions' && !['pallet','floor','bins'].some(k=>k in r.vals)).forEach(r=>{ r.vals={...r.vals,pallet:r.info.est_pallet,floor:r.info.est_floor,bins:r.info.est_bins}; n++; }); fire('grid_rows'); return n; },
     subscribe(f){ listeners.push(f); }
   };
 }
@@ -417,9 +454,9 @@ const api = DEMO ? demoApi() : liveApi();
    ========================================================================= */
 function setData(d){
   S.settings = Object.fromEntries((d.settings||[]).map(s=>[s.key,s.value]));
-  S.members = d.members; S.items = d.items; S.issues = d.issues; S.dates = d.dates; S.docs = d.docs; S.links = d.links; S.activity = d.activity;
+  S.members = d.members; S.items = d.items; S.issues = d.issues; S.dates = d.dates; S.docs = d.docs; S.links = d.links; S.activity = d.activity; S.grid = d.grid || [];
 }
-const TABLE_KEY = { items:'items', members:'members', issues:'issues', key_dates:'dates', documents:'docs', doc_links:'links', activity:'activity', settings:'settings' };
+const TABLE_KEY = { items:'items', members:'members', issues:'issues', key_dates:'dates', documents:'docs', doc_links:'links', activity:'activity', settings:'settings', grid_rows:'grid' };
 const pending = new Set();
 const flush = debounce(async () => {
   const tables = [...pending]; pending.clear();
@@ -436,7 +473,7 @@ function onRemote(table){ if(TABLE_KEY[table]){ pending.add(table); flush(); } i
 /* =========================================================================
    Shell
    ========================================================================= */
-const VIEWS = [['overview','Overview'],['items','Items'],['documents','Documents'],['issues','Issues'],['dates','Key dates'],['team','Team']];
+const VIEWS = [['overview','Overview'],['items','Items'],['pricing','Pricing'],['documents','Documents'],['issues','Issues'],['dates','Key dates'],['team','Team']];
 function shell(){
   const u = S.user;
   $('#app').innerHTML = `
@@ -463,6 +500,7 @@ function route(){
   const h = location.hash.replace(/^#\/?/, '').split('/');
   S.view = VIEWS.some(v=>v[0]===h[0]) ? h[0] : 'overview';
   const ref = h[0]==='items' && h[1] ? decodeURIComponent(h[1]) : null;
+  if(h[0]==='pricing' && ['rates','matrix','positions'].includes(h[1])) S.pricingTab = h[1];
   renderPage();
   if(ref && ref!==S.openRef) openPanel(ref); else if(!ref && S.openRef) closePanel(true);
 }
@@ -476,9 +514,10 @@ function renderPage(){
   const io = $('[data-count="issues"]'); if(io) io.textContent = S.issues.filter(i=>i.status==='Open').length || '';
   const page = $('#page'); if(!page) return;
   const keep = document.activeElement && page.contains(document.activeElement) ? document.activeElement.id : null;
-  const sel = keep && document.activeElement.selectionStart;
-  ({ overview:renderOverview, items:renderItems, documents:renderDocs, issues:renderIssues, dates:renderDates, team:renderTeam })[S.view](page);
-  if(keep){ const el = document.getElementById(keep); if(el){ el.focus(); try{ el.setSelectionRange(sel, sel); }catch(_){} } }
+  let sel = null; try{ sel = keep && document.activeElement.selectionStart; }catch(_){}
+  const keepVal = keep && 'value' in document.activeElement ? document.activeElement.value : null;
+  ({ overview:renderOverview, items:renderItems, pricing:renderPricing, documents:renderDocs, issues:renderIssues, dates:renderDates, team:renderTeam })[S.view](page);
+  if(keep){ const el = document.getElementById(keep); if(el){ if(keepVal!==null && el.value!==keepVal){ el.value = keepVal; el.dataset.dirty = '1'; } el.focus(); try{ if(sel!==null) el.setSelectionRange(sel, sel); }catch(_){} } }
 }
 
 /* =========================================================================
@@ -674,7 +713,7 @@ function drawPanel(){
         </div>
         <div>
           ${it.status==='approved' ? `<div class="note" style="margin-bottom:12px">Approved. Changing the answer sends it back to drafting.</div>` : ''}
-          ${it.status==='for_approval' && !isApprover() ? `<div class="note" style="margin-bottom:12px">With ${esc(tia)} for approval. Changing the answer takes it back.</div>` : ''}
+          ${it.status==='for_approval' && !isApprover() ? `<div class="note" style="margin-bottom:12px">With ${esc(tia)} for approval.</div>` : ''}
           <div style="display:flex;flex-direction:column;gap:14px">${answerFields(it, false)}</div>
         </div>
         <label class="f">Internal notes<textarea class="in" id="pNotes" style="min-height:70px" placeholder="Not included in the response">${esc(it.notes)}</textarea></label>
@@ -780,6 +819,174 @@ function drawExtras(){
   $('#cAdd').onclick = async () => { const body = $('#cBody').value.trim(); if(!body) return; try{ await api.addComment(p.id, body); $('#cBody').value=''; p.cDraft=''; loadPanelExtras(); }catch(e){ toast(errMsg(e), true); } };
   $$('[data-delc]', c).forEach(b => b.onclick = async () => { if(!confirm('Delete this comment?')) return; try{ await api.deleteComment(+b.dataset.delc); loadPanelExtras(); }catch(e){ toast(errMsg(e), true); } });
   h.innerHTML = p.history.length ? `<div class="sec-t">History</div><div class="feed" style="padding:0">${p.history.slice(0,30).map(a=>`<div><div class="t">${fmtWhen(a.at)}</div>${activityText(a, false)}${a.snapshot && a.snapshot.response ? `<details style="margin-top:4px"><summary class="faint" style="cursor:pointer;font-size:12px">Answer at this point</summary><div class="note" style="white-space:pre-wrap;margin-top:6px">${esc(a.snapshot.response)}</div></details>` : ''}</div>`).join('')}</div>` : '';
+}
+
+
+/* =========================================================================
+   Pricing: rate card (tab 13), delivery matrix (tab 14), storage positions (tab 6)
+   ========================================================================= */
+const MATRIX_FIELDS = ['b1','b2','b3','b4','b5','b6','b7'];
+function bandLabels(){ try{ const b = JSON.parse(S.settings.matrix_bands||'[]'); if(b.length===7) return b; }catch(_){ } return MATRIX_FIELDS.map((_,i)=>'Band '+(i+1)); }
+const numOrBlank = v => (v===null || v===undefined || v==='') ? '' : String(v);
+const fmtN = (v, d=0) => (v===null || v===undefined || v==='') ? '' : Number(v).toLocaleString('en-NZ', { maximumFractionDigits:d, minimumFractionDigits:0 });
+function parentLine(ref){
+  const it = itemByRef(ref); if(!it) return '';
+  return `<span class="muted">${esc(it.ref)}</span> ${st(it.status)} ${it.owner ? `<span class="muted">· ${esc(nameOf(it.owner))}</span>` : ''}
+    <button class="btn sm" onclick="go('${esc(it.ref)}')">${isApprover() && it.status!=='approved' ? 'Review and approve' : 'Open item'}</button>`;
+}
+function renderPricing(page){
+  const tab = S.pricingTab;
+  const tabs = [['rates','Rate card'],['matrix','Delivery matrix'],['positions','Storage positions']];
+  page.innerHTML = `<div class="head"><h1>Pricing</h1></div>
+    <div class="card"><nav class="tabs">${tabs.map(([k,l])=>`<a href="#/pricing/${k}" class="${k===tab?'on':''}">${l}</a>`).join('')}</nav>
+    <div id="pricingBody"></div></div>`;
+  const body = $('#pricingBody');
+  ({ rates:renderRates, matrix:renderMatrix, positions:renderPositions })[tab](body);
+  bindCells(body);
+}
+function bindCells(root){
+  $$('input.cell', root).forEach(el => {
+    el.addEventListener('input', () => { el.dataset.dirty = '1'; });
+    el.addEventListener('change', () => saveCell(el));
+    el.addEventListener('keydown', e => {
+      if(e.key==='Enter' || ((e.key==='ArrowDown' || e.key==='ArrowUp') && !el.classList.contains('txt'))){
+        e.preventDefault();
+        const same = $$(`input.cell[data-f="${el.dataset.f}"]`, root); const i = same.indexOf(el);
+        const next = same[i + (e.key==='ArrowUp' ? -1 : 1)];
+        if(next){ next.focus(); next.select(); } else el.blur();
+      }
+      if(e.key==='Escape'){ el.value = el.dataset.orig || ''; el.dataset.dirty = ''; el.blur(); }
+    });
+  });
+}
+async function saveCell(el){
+  const raw = el.value.trim();
+  if(raw === (el.dataset.orig || '')){ el.dataset.dirty = ''; return; }
+  try{
+    if(el.dataset.g){
+      const row = await api.setGrid(+el.dataset.g, el.dataset.f, raw==='' ? null : raw);
+      const k = S.grid.findIndex(r=>r.id===row.id); if(k>=0) S.grid[k] = row;
+      const parent = itemByRef(row.item_ref);
+      if(parent && ['approved','not_started'].includes(parent.status)){ const fresh = await api.reload('items'); if(fresh) S.items = fresh; if(parent.status==='approved') toast(`${parent.ref} changed after approval. It needs approving again.`); }
+    } else {
+      const it = itemById(+el.dataset.r); let val = raw==='' ? null : raw;
+      if(['rate_aud','rate_nzd'].includes(el.dataset.f) && val!==null){ val = Number(val.replace(/[$,\s]/g,'')); if(isNaN(val)) throw new Error('Enter a number'); }
+      const row = await api.updateItem(it.id, { [el.dataset.f]: val }); replaceItem(row);
+      if(it.status==='approved' && row.status!=='approved') toast(`${it.ref} changed after approval. It needs approving again.`);
+    }
+    el.dataset.dirty = ''; el.classList.remove('bad'); renderPage();
+  }catch(e){ el.classList.add('bad'); toast(errMsg(e), true); }
+}
+function cell(attrs, value, txt, label){
+  const v = numOrBlank(value);
+  return `<input class="cell${txt?' txt':''}" id="${attrs.id}" ${attrs.g?`data-g="${attrs.g}"`:''} ${attrs.r?`data-r="${attrs.r}"`:''} data-f="${attrs.f}" data-orig="${esc(v)}" value="${esc(v)}" ${txt?'':'inputmode="decimal"'} aria-label="${esc(label||attrs.f)}" autocomplete="off">`;
+}
+
+function renderRates(body){
+  const rates = S.items.filter(i=>i.type==='Rate');
+  const c = counts(rates);
+  const priced = rates.filter(i=>i.rate_aud!==null || i.rate_nzd!==null || i.response).length;
+  const toSend = rates.filter(i=>['not_started','drafting','changes_requested'].includes(i.status) && (i.rate_aud!==null || i.rate_nzd!==null || i.response));
+  const waiting = rates.filter(i=>i.status==='for_approval');
+  let section = null;
+  body.innerHTML = `<div class="gridbar"><span><b class="num">${priced}</b> <span class="muted">of ${rates.length} lines filled</span></span>
+      <span><b class="num">${c.approved}</b> <span class="muted">approved</span></span>
+      ${c.for_approval ? `<span class="st st-for_approval">${c.for_approval} for approval</span>` : ''}
+      ${c.changes_requested ? `<span class="st st-changes_requested">${c.changes_requested} sent back</span>` : ''}
+      <div class="spacer"></div>
+      ${isApprover() && waiting.length ? `<button class="btn primary" id="bulkApprove">Approve ${waiting.length} waiting</button>` : ''}
+      ${!isApprover() && toSend.length ? `<button class="btn primary" id="bulkSend">Send ${toSend.length} to ${esc(approverName())}</button>` : ''}</div>
+    ${rates.length ? `<div class="tbl-wrap page-tbl"><table>
+      <thead><tr><th>Ref</th><th>Charge</th><th>Unit</th><th class="r">AUD ex GST</th><th class="r">NZD ex GST</th><th>Comments and inclusions</th><th>Status</th></tr></thead>
+      <tbody>${rates.map(i => {
+        const m = String(i.item).match(/^(.*)\s\[(.+)\]$/); const charge = m ? m[1] : i.item, unit = m ? m[2] : '';
+        const grp = i.section!==section ? (section = i.section, `<tr><td class="grp" colspan="7">${esc(i.section||'')}</td></tr>`) : '';
+        return grp + `<tr><td class="ref"><a href="#/items/${encodeURIComponent(i.ref)}">${esc(i.ref)}</a></td>
+          <td style="min-width:260px">${esc(charge)}</td><td class="muted" style="min-width:110px">${esc(unit)}</td>
+          <td class="tight" style="width:120px">${cell({id:`r_${i.id}_rate_aud`, r:i.id, f:'rate_aud'}, i.rate_aud, false, i.ref+' AUD')}</td>
+          <td class="tight" style="width:120px">${cell({id:`r_${i.id}_rate_nzd`, r:i.id, f:'rate_nzd'}, i.rate_nzd, false, i.ref+' NZD')}</td>
+          <td class="tight" style="min-width:240px">${cell({id:`r_${i.id}_response`, r:i.id, f:'response'}, i.response, true, i.ref+' comments')}</td>
+          <td>${st(i.status)}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">No rate lines.</div>'}`;
+  const bulk = async (list, status, verb) => {
+    if(!confirm(`${verb} ${list.length} rate lines?`)) return;
+    let n = 0; for(const it of list){ try{ replaceItem(await api.updateItem(it.id, { status })); n++; }catch(e){ toast(`${it.ref}: ${errMsg(e)}`, true); break; } }
+    toast(`${n} ${status==='approved' ? 'approved' : 'sent'}`); renderPage();
+  };
+  if($('#bulkApprove', body)) $('#bulkApprove', body).onclick = () => bulk(waiting, 'approved', 'Approve');
+  if($('#bulkSend', body)) $('#bulkSend', body).onclick = () => bulk(toSend, 'for_approval', `Send to ${approverName()}:`);
+}
+
+function renderMatrix(body){
+  const rows = S.grid.filter(r=>r.grid==='matrix');
+  const bands = bandLabels();
+  const ref = rows[0]?.item_ref || 'D02';
+  let priced = 0, cellsTotal = rows.length * 7, est = 0, volAll = 0, volPriced = 0;
+  const bandVol = [0,0,0,0,0,0,0], bandEst = [0,0,0,0,0,0,0];
+  rows.forEach(r => MATRIX_FIELDS.forEach((f, k) => {
+    const v = r.vals[f], vol = (r.info.vol||[])[k];
+    if(v!==undefined && v!==null) priced++;
+    if(typeof vol==='number'){ volAll += vol; bandVol[k] += vol; if(v!==undefined && v!==null){ volPriced += vol; est += v*vol; bandEst[k] += v*vol; } }
+  }));
+  body.innerHTML = `<div class="gridbar">${parentLine(ref)}<div class="spacer"></div>
+      <span><b class="num">${priced}</b> <span class="muted">of ${cellsTotal} rates</span></span>
+      <span><b class="num">${volAll ? Math.round(volPriced/volAll*100) : 0}%</b> <span class="muted">of last year's orders priced</span></span>
+      <span><b class="num">${money(est)}</b> <span class="muted">a year at last year's volumes, before fuel levy</span></span></div>
+    ${rows.length ? `<div class="tbl-wrap page-tbl"><table>
+      <thead><tr><th>Zone</th>${bands.map(b=>`<th class="r" style="white-space:normal;min-width:96px;line-height:1.25">${esc(b)}</th>`).join('')}<th>Carrier(s) and transit days</th><th class="r">Est. a year</th></tr></thead>
+      <tbody>${rows.map(r => { let rowEst = 0;
+        const tds = MATRIX_FIELDS.map((f, k) => { const vol = (r.info.vol||[])[k]; const v = r.vals[f];
+          if(typeof vol==='number' && v!==undefined && v!==null) rowEst += v*vol;
+          return `<td class="tight">${cell({id:`g_${r.id}_${f}`, g:r.id, f}, v, false, r.key+' '+bands[k])}<div class="vol">${typeof vol==='number' ? fmtN(vol) : '–'}</div></td>`; }).join('');
+        return `<tr><td class="nowrap"><b>${esc(r.key)}</b></td>${tds}<td class="tight" style="min-width:220px">${cell({id:`g_${r.id}_carrier`, g:r.id, f:'carrier'}, r.vals.carrier, true, r.key+' carrier')}<div class="vol">&nbsp;</div></td>
+          <td class="r num nowrap">${rowEst ? money(rowEst) : ''}</td></tr>`; }).join('')}</tbody>
+      <tfoot><tr><td>Orders a year</td>${bandVol.map((v,k)=>`<td class="r num">${bands[k] && v ? fmtN(v) : '–'}</td>`).join('')}<td></td><td class="r num">${money(est)}</td></tr></tfoot></table></div>
+      <div class="empty" style="font-size:12px">Grey figures under each rate are last year's orders in that zone and band. Bands with no figures aren't in the client's data, so they aren't in the yearly estimate.</div>`
+      : '<div class="empty">The delivery matrix hasn\'t been loaded. Run the grids seed file in Supabase.</div>'}`;
+}
+
+function renderPositions(body){
+  const all = S.grid.filter(r=>r.grid==='positions');
+  const f = S.posF, q = f.q.trim().toLowerCase();
+  const rows = all.filter(r => (!f.type || r.info.type===f.type) && (!q || [r.key, r.info.desc, r.info.storage].some(v=>v && String(v).toLowerCase().includes(q))));
+  const types = [...new Set(all.map(r=>r.info.type).filter(Boolean))];
+  const ref = all[0]?.item_ref || 'D01';
+  const sum = (list, k, src) => list.reduce((a, r) => a + (Number((src==='est' ? r.info['est_'+k] : r.vals[k])) || 0), 0);
+  const filled = all.filter(r => ['pallet','floor','bins'].some(k => r.vals[k]!==undefined && r.vals[k]!==null)).length;
+  const est = { pallet:sum(all,'pallet','est'), floor:sum(all,'floor','est'), bins:sum(all,'bins','est') };
+  const ours = { pallet:sum(all,'pallet'), floor:sum(all,'floor'), bins:sum(all,'bins') };
+  const tE = est.pallet+est.floor+est.bins, tO = ours.pallet+ours.floor+ours.bins;
+  const client = S.settings.client || 'Client';
+  const diff = tO - tE;
+  body.innerHTML = `<div class="gridbar">${parentLine(ref)}<div class="spacer"></div>
+      <span><b class="num">${filled}</b> <span class="muted">of ${all.length} SKUs filled</span></span>
+      <span class="muted">${esc(client)} estimate</span> <b class="num">${fmtN(est.pallet)} · ${fmtN(est.floor)} · ${fmtN(est.bins)}</b>
+      <span class="muted">Ours</span> <b class="num">${fmtN(ours.pallet,1)} · ${fmtN(ours.floor,1)} · ${fmtN(ours.bins,1)}</b>
+      ${filled ? `<b class="num" style="color:${diff<0?'var(--success)':diff>0?'var(--danger)':'var(--ink-2)'}">${diff>0?'+':''}${fmtN(diff,1)} positions</b>` : ''}</div>
+    <div class="filters">
+      <input class="in search" id="pq" placeholder="Search SKU or description" value="${esc(f.q)}">
+      <select class="in" id="ptype">${opt('','All types',f.type)}${types.map(t=>opt(t,t,f.type)).join('')}</select>
+      <div style="flex:1"></div>
+      ${all.length && filled < all.length ? `<button class="btn" id="copyEst">Copy ${esc(client)} estimate into blank rows</button>` : ''}
+    </div>
+    ${all.length ? `<div class="tbl-wrap page-tbl"><table>
+      <thead><tr><th>SKU</th><th>Description</th><th class="hide-sm">Type</th><th class="hide-sm">Stored now</th><th class="r">SOH Syd</th><th class="r">SOH Akl</th><th class="r">m³</th>
+        <th class="r" title="Pallet · floor · bins">${esc(client)} est.</th><th class="r">Pallet</th><th class="r">Floor</th><th class="r">Bins</th><th>Comment</th></tr></thead>
+      <tbody>${rows.map(r => { const i = r.info;
+        return `<tr><td class="nowrap"><b>${esc(r.key)}</b></td><td style="min-width:200px">${esc(i.desc)}</td><td class="nowrap muted hide-sm">${esc(i.type)}</td><td class="muted hide-sm" style="min-width:120px">${esc(i.storage)}</td>
+          <td class="r num">${fmtN(i.syd)}</td><td class="r num">${fmtN(i.akl)}</td><td class="r num">${fmtN(i.m3,1)}</td>
+          <td class="r num nowrap muted" title="${esc(i.basis||'')}">${fmtN(i.est_pallet)} · ${fmtN(i.est_floor)} · ${fmtN(i.est_bins)}</td>
+          <td class="tight" style="width:90px">${cell({id:`g_${r.id}_pallet`, g:r.id, f:'pallet'}, r.vals.pallet, false, r.key+' pallet')}</td>
+          <td class="tight" style="width:90px">${cell({id:`g_${r.id}_floor`, g:r.id, f:'floor'}, r.vals.floor, false, r.key+' floor')}</td>
+          <td class="tight" style="width:90px">${cell({id:`g_${r.id}_bins`, g:r.id, f:'bins'}, r.vals.bins, false, r.key+' bins')}</td>
+          <td class="tight" style="min-width:220px">${cell({id:`g_${r.id}_comment`, g:r.id, f:'comment'}, r.vals.comment, true, r.key+' comment')}</td></tr>`; }).join('')}</tbody></table></div>`
+      : '<div class="empty">Storage positions haven\'t been loaded. Run the grids seed file in Supabase.</div>'}`;
+  const pq = $('#pq', body); if(pq) pq.oninput = debounce(e => { S.posF.q = e.target.value; renderPage(); }, 150);
+  const pt = $('#ptype', body); if(pt) pt.onchange = e => { S.posF.type = e.target.value; renderPage(); };
+  const ce = $('#copyEst', body); if(ce) ce.onclick = async () => {
+    if(!confirm(`Fill every blank row with ${client}'s own estimate? Rows you've already filled stay as they are.`)) return;
+    try{ const n = await api.copyEstimate(); const [g, it] = await Promise.all([api.reload('grid_rows'), api.reload('items')]); S.grid = g; if(it) S.items = it; renderPage(); toast(`${n} rows filled`); }
+    catch(e){ toast(errMsg(e), true); }
+  };
 }
 
 /* =========================================================================
@@ -973,6 +1180,11 @@ const EXPORT_MAP = {
   Requirement: { sheet:'12', cols:{ F:'compliance', G:'response' } },
   Rate:        { sheet:'13', cols:{ E:'rate_aud', F:'rate_nzd', G:'response' } }
 };
+// The grids, matched by column A (SKU or zone).
+const EXPORT_GRIDS = {
+  positions: { sheet:'6',  cols:{ M:'pallet', N:'floor', O:'bins', P:'comment' } },
+  matrix:    { sheet:'14', cols:{ B:'b1', C:'b2', D:'b3', E:'b4', F:'b5', G:'b6', H:'b7', I:'carrier' } }
+};
 let excelLoading = null;
 function loadExcel(){
   if(window.ExcelJS) return Promise.resolve();
@@ -983,7 +1195,7 @@ function openExport(){
   const ex = S.items.filter(i=>EXPORT_MAP[i.type]);
   const ok = ex.filter(i=>i.status==='approved').length;
   modal('Build response workbook', `
-    <div class="muted">Writes answers into the client's workbook: questions into tab 11, compliance into tab 12, rates into tab 13. Tabs 6 and 14 and the attachments are done by hand.</div>
+    <div class="muted">Writes answers into the client's workbook: storage positions into tab 6, questions into tab 11, compliance into tab 12, rates into tab 13 and the delivery matrix into tab 14. Attachments go separately.</div>
     <label class="f">Client workbook<select class="in" id="xSrc">${packs.map(d=>opt(String(d.id), d.name, String((packs.find(p=>p.category==='Client pack')||packs[0]||{}).id))).join('')}<option value="local">Choose a file from this computer</option></select></label>
     <input type="file" id="xFile" accept=".xlsx" class="hidden">
     <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="xApproved" checked> Approved answers only <span class="faint">(${ok} of ${ex.length})</span></label>
@@ -1007,7 +1219,7 @@ async function buildWorkbook(){
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
   const atts = S.items.filter(i=>i.type==='Attachment');
   out.innerHTML = `<div class="ok">Downloaded ${esc(name)}</div>
-    <div>${res.written} answers written.${res.skipped.length ? ` ${res.skipped.length} not approved, left blank: <span class="muted">${res.skipped.map(esc).join(', ')}</span>` : ''}</div>
+    <div>${res.written} answers written${Object.entries(res.grids).map(([t,n])=>`, ${n} cells in tab ${t}`).join('')}.${res.skipped.length ? ` ${res.skipped.length} not approved, left blank: <span class="muted">${res.skipped.map(esc).join(', ')}</span>` : ''}</div>
     ${res.missing.length ? `<div class="err">Not found in the workbook: ${res.missing.map(esc).join(', ')}</div>` : ''}
     ${atts.length ? `<div><div class="sec-t" style="margin:6px 0">Attachments</div>${atts.map(i => { const docs = S.links.filter(l=>l.item_id===i.id).map(l=>S.docs.find(d=>d.id===l.document_id)?.name).filter(Boolean);
       return `<div>${esc(i.ref)} ${esc(i.item)}: ${docs.length ? `<span class="muted">${docs.map(esc).join(', ')}</span>` : '<span class="err">no file linked</span>'}</div>`; }).join('')}</div>` : ''}`;
@@ -1032,7 +1244,23 @@ function fixValidations(wb){
 }
 function writeAnswers(wb, onlyApproved){
   fixValidations(wb);
-  const res = { written:0, skipped:[], missing:[] };
+  const res = { written:0, skipped:[], missing:[], grids:{} };
+  const keyOf = row => { const v = row.getCell('A').value; return String(v && v.richText ? v.richText.map(t=>t.text).join('') : v ?? '').trim(); };
+  for(const [grid, map] of Object.entries(EXPORT_GRIDS)){
+    const rows = S.grid.filter(r=>r.grid===grid); if(!rows.length) continue;
+    const parent = itemByRef(rows[0].item_ref);
+    const anyVals = rows.some(r=>Object.keys(r.vals||{}).length);
+    if(onlyApproved && parent?.status!=='approved'){ if(anyVals) res.skipped.push(rows[0].item_ref); continue; }
+    const ws = wb.worksheets.find(w => w.name.trim().startsWith(map.sheet + '.'));
+    if(!ws){ res.missing.push('tab ' + map.sheet); continue; }
+    const byKey = {}; ws.eachRow(row => { const k = keyOf(row); if(k) byKey[k] = row; });
+    let n = 0;
+    for(const r of rows){
+      const row = byKey[r.key]; if(!row){ res.missing.push(r.key); continue; }
+      for(const [col, f] of Object.entries(map.cols)){ const v = r.vals[f]; if(v===undefined || v===null || v==='') continue; row.getCell(col).value = v; n++; }
+    }
+    res.grids[map.sheet] = n;
+  }
   for(const [type, map] of Object.entries(EXPORT_MAP)){
     const ws = wb.worksheets.find(w => w.name.trim().startsWith(map.sheet + '.'));
     const items = S.items.filter(i=>i.type===type);

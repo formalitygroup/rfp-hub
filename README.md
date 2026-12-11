@@ -23,6 +23,7 @@ The database enforces these rules, not just the site. If anyone changes an appro
 1. In Supabase, create a new project (for example `pma-rfp-hub`). A separate project keeps the bid data away from other tools.
 2. Open **SQL editor**, paste in all of `setup.sql`, and run it.
 3. Open the RFP's seed file (sent separately, never committed). Put in the real email addresses at the top, then run it in the SQL editor.
+4. Run the RFP's grids seed file the same way. It loads the SKUs for the storage positions grid and the zones for the delivery matrix.
 
 ### 2. Sign-in with PMA email addresses
 
@@ -58,8 +59,15 @@ Click **Build response** and pick the client's workbook. You can upload it to Do
 - tab 12: compliance in column F, comment in column G
 - tab 13: AUD in column E, NZD in column F, comments in column G
 
-Each answer is matched to its row by the ref in column A. The tab structure is left as the client set it. Tabs 6 and 14 and the attachments are done by hand. The build report lists each attachment item with its linked files.
+- tab 6: our pallet, floor and bin positions in columns M to O, comment in column P
+- tab 14: the delivery matrix in columns B to H, carriers and transit days in column I
+
+Each answer is matched to its row by the ref, SKU or zone in column A. The tab structure is left as the client set it. Attachments go separately: the build report lists each attachment item with its linked files.
+
+## Pricing
+
+The Pricing page has the rate card, the delivery matrix and the storage positions as editable grids. Each cell saves when you leave it. Enter moves down a row and Esc undoes the cell you're in. The delivery matrix belongs to item D02 and storage positions to D01, so approving those items approves the whole grid. Changing any cell afterwards takes the approval away. The matrix shows last year's order volumes under each rate and estimates yearly delivery spend from them.
 
 ## Using it for another RFP
 
-Run `setup.sql` in a fresh Supabase project, then write a seed file for the new RFP using the same `insert into items (...)` shape. If the client's workbook isn't laid out like this one, change `EXPORT_MAP` in `index.html` to match.
+Run `setup.sql` in a fresh Supabase project, then write seed files for the new RFP using the same `insert into items (...)` and `insert into grid_rows (...)` shapes. If the client's workbook isn't laid out like this one, change `EXPORT_MAP` and `EXPORT_GRIDS` in `index.html` to match.

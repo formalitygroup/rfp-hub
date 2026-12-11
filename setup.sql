@@ -350,6 +350,90 @@ create table if not exists public.key_dates (
 );
 
 -- ---------------------------------------------------------------------------
+-- Pricing grids: storage positions (tab 6) and delivery matrix (tab 14)
+-- Each row belongs to an item (item_ref). Any change to a row takes that item's approval away.
+-- ---------------------------------------------------------------------------
+create table if not exists public.grid_rows (
+  id         bigint generated always as identity primary key,
+  grid       text not null check (grid in ('positions', 'matrix')),
+  key        text not null,                 -- matches column A of the client's tab
+  item_ref   text not null,
+  sort       integer not null default 0,
+  info       jsonb not null default '{}',   -- the client's data, read only
+  vals       jsonb not null default '{}',   -- our answers
+  updated_by text,
+  updated_at timestamptz not null default now(),
+  unique (grid, key)
+);
+
+create or replace function public.grid_fields(g text) returns text[]
+language sql immutable as $$
+  select case g when 'positions' then array['pallet','floor','bins','comment']
+                else array['b1','b2','b3','b4','b5','b6','b7','carrier'] end
+$$;
+
+create or replace function public.grid_touched(ref text, what text) returns void
+language plpgsql security definer set search_path = public as $$
+declare it items;
+begin
+  select * into it from items where items.ref = grid_touched.ref;
+  if it.id is null then return; end if;
+  -- Typing starts the draft; any change to an approved grid takes the approval away.
+  if it.status in ('approved', 'not_started') then
+    update items set status = 'drafting' where id = it.id;
+  end if;
+  if not exists (select 1 from activity where item_id = it.id and actor = public.me() and action = 'edit'
+                 and at > now() - interval '10 minutes') then
+    insert into activity (actor, item_id, action, detail) values (public.me(), it.id, 'edit', what);
+  end if;
+end $$;
+
+create or replace function public.set_grid_value(row_id bigint, field text, value text) returns public.grid_rows
+language plpgsql security definer set search_path = public as $$
+declare r grid_rows; v text := nullif(trim(coalesce(value, '')), '');
+begin
+  if not public.is_member() then raise exception 'You are not on the team for this hub'; end if;
+  select * into r from grid_rows where id = row_id for update;
+  if r.id is null then raise exception 'That row no longer exists'; end if;
+  if not field = any(public.grid_fields(r.grid)) then raise exception 'Unknown field %', field; end if;
+  if v is null then
+    r.vals := r.vals - field;
+  elsif field in ('comment', 'carrier') then
+    r.vals := jsonb_set(r.vals, array[field], to_jsonb(v));
+  else
+    begin
+      r.vals := jsonb_set(r.vals, array[field], to_jsonb(replace(replace(v, '$', ''), ',', '')::numeric));
+    exception when others then
+      raise exception 'Enter a number';
+    end;
+  end if;
+  update grid_rows set vals = r.vals, updated_by = public.me(), updated_at = now() where id = row_id returning * into r;
+  perform public.grid_touched(r.item_ref, r.key);
+  return r;
+end $$;
+
+-- Fills blank storage rows with the client's own estimate, as a starting point.
+create or replace function public.copy_estimate() returns integer
+language plpgsql security definer set search_path = public as $$
+declare n integer;
+begin
+  if not public.is_member() then raise exception 'You are not on the team for this hub'; end if;
+  update grid_rows set
+    vals = vals || jsonb_strip_nulls(jsonb_build_object('pallet', info -> 'est_pallet', 'floor', info -> 'est_floor', 'bins', info -> 'est_bins')),
+    updated_by = public.me(), updated_at = now()
+  where grid = 'positions' and not (vals ? 'pallet' or vals ? 'floor' or vals ? 'bins');
+  get diagnostics n = row_count;
+  if n > 0 then
+    perform public.grid_touched((select item_ref from grid_rows where grid = 'positions' limit 1), 'Copied the client estimate');
+  end if;
+  return n;
+end $$;
+
+alter table public.grid_rows enable row level security;
+drop policy if exists grid_rows_read on public.grid_rows;
+create policy grid_rows_read on public.grid_rows for select to authenticated using (public.is_member());
+
+-- ---------------------------------------------------------------------------
 -- Row level security: members only, for everything
 -- ---------------------------------------------------------------------------
 alter table public.settings  enable row level security;
@@ -418,6 +502,9 @@ create policy key_dates_write on public.key_dates for all to authenticated
 revoke all on all tables in schema public from anon;
 grant select, insert, update, delete on all tables in schema public to authenticated;
 revoke insert, update, delete on public.activity from authenticated;
+revoke insert, update, delete on public.grid_rows from authenticated;
+grant execute on function public.set_grid_value(bigint, text, text) to authenticated;
+grant execute on function public.copy_estimate() to authenticated;
 grant execute on function public.touch_me() to authenticated;
 
 -- ---------------------------------------------------------------------------
@@ -443,7 +530,7 @@ create policy rfp_docs_delete on storage.objects for delete to authenticated
 do $$
 declare t text;
 begin
-  foreach t in array array['items','comments','activity','documents','doc_links','issues','members'] loop
+  foreach t in array array['items','comments','activity','documents','doc_links','issues','members','grid_rows'] loop
     if not exists (select 1 from pg_publication_tables
                    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
       execute format('alter publication supabase_realtime add table public.%I', t);
