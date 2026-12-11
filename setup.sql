@@ -412,6 +412,23 @@ begin
   return r;
 end $$;
 
+-- Many grid cells at once, for template uploads. All or nothing.
+create or replace function public.set_grid_values(changes jsonb) returns integer
+language plpgsql security definer set search_path = public as $$
+declare c jsonb; n integer := 0; k text;
+begin
+  for c in select * from jsonb_array_elements(changes) loop
+    begin
+      perform public.set_grid_value((c ->> 'row_id')::bigint, c ->> 'field', c ->> 'value');
+    exception when others then
+      select key into k from grid_rows where id = (c ->> 'row_id')::bigint;
+      raise exception '%: %', coalesce(k, 'Row'), sqlerrm;
+    end;
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+
 -- Fills blank storage rows with the client's own estimate, as a starting point.
 create or replace function public.copy_estimate() returns integer
 language plpgsql security definer set search_path = public as $$
@@ -505,6 +522,7 @@ revoke insert, update, delete on public.activity from authenticated;
 revoke insert, update, delete on public.grid_rows from authenticated;
 grant execute on function public.set_grid_value(bigint, text, text) to authenticated;
 grant execute on function public.copy_estimate() to authenticated;
+grant execute on function public.set_grid_values(jsonb) to authenticated;
 grant execute on function public.touch_me() to authenticated;
 
 -- ---------------------------------------------------------------------------

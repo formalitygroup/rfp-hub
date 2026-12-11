@@ -42,6 +42,10 @@ With `config.js` left empty, the site opens in demo mode with sample data.
 
 Go to **Settings**, then **Pages**, and choose **Deploy from a branch**: `main`, root. The site is served at https://formalitygroup.github.io/rfp-hub/
 
+## Templates
+
+The **Templates** page and the **Download template** and **Upload template** buttons on each page cover items, the rate card, the delivery matrix, storage positions, issues, key dates and the team. A template downloads filled with what's in the hub now. Edit it in Excel, keep the column headings, and upload it. The hub shows every change, and anything it can't read, before saving. Grey columns are for reference and aren't uploaded. Leave ID blank to add a new issue or key date, and add a row with a new email to add someone to the team. One Upload button takes any template: the hub works out which template it is from the sheet name.
+
 ## Microsoft 365 sign-in (later)
 
 This needs someone with admin rights to PMA's Microsoft 365.

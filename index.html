@@ -334,6 +334,7 @@ function liveApi(){
     async saveSetting(key, value){ ok(await sb.from('settings').update({ value }).eq('key', key)); },
     async setGrid(row_id, field, value){ return ok(await sb.rpc('set_grid_value', { row_id, field, value: value===null ? null : String(value) })); },
     async copyEstimate(){ return ok(await sb.rpc('copy_estimate')); },
+    async setGrids(changes){ return ok(await sb.rpc('set_grid_values', { changes: changes.map(c => ({ row_id:c.row_id, field:c.field, value: c.value===null ? null : String(c.value) })) })); },
     subscribe(onChange){
       sb.channel('rfp-hub').on('postgres_changes', { event:'*', schema:'public' }, p => onChange(p.table, p)).subscribe();
     }
@@ -442,6 +443,7 @@ function demoApi(){
       const it = db.items.find(i=>i.ref===r.item_ref); if(it && ['approved','not_started'].includes(it.status)){ log('status', it.id, it.status+'>drafting'); it.status='drafting'; it.approved_by=null; it.approved_at=null; fire('items'); }
       fire('grid_rows'); return copy(r);
     },
+    async setGrids(changes){ for(const c of changes) await this.setGrid(c.row_id, c.field, c.value); return changes.length; },
     async copyEstimate(){ let n=0; db.grid_rows.filter(r=>r.grid==='positions' && !['pallet','floor','bins'].some(k=>k in r.vals)).forEach(r=>{ r.vals={...r.vals,pallet:r.info.est_pallet,floor:r.info.est_floor,bins:r.info.est_bins}; n++; }); fire('grid_rows'); return n; },
     subscribe(f){ listeners.push(f); }
   };
@@ -473,7 +475,7 @@ function onRemote(table){ if(TABLE_KEY[table]){ pending.add(table); flush(); } i
 /* =========================================================================
    Shell
    ========================================================================= */
-const VIEWS = [['overview','Overview'],['items','Items'],['pricing','Pricing'],['documents','Documents'],['issues','Issues'],['dates','Key dates'],['team','Team']];
+const VIEWS = [['overview','Overview'],['items','Items'],['pricing','Pricing'],['documents','Documents'],['issues','Issues'],['dates','Key dates'],['team','Team'],['templates','Templates']];
 function shell(){
   const u = S.user;
   $('#app').innerHTML = `
@@ -516,7 +518,7 @@ function renderPage(){
   const keep = document.activeElement && page.contains(document.activeElement) ? document.activeElement.id : null;
   let sel = null; try{ sel = keep && document.activeElement.selectionStart; }catch(_){}
   const keepVal = keep && 'value' in document.activeElement ? document.activeElement.value : null;
-  ({ overview:renderOverview, items:renderItems, pricing:renderPricing, documents:renderDocs, issues:renderIssues, dates:renderDates, team:renderTeam })[S.view](page);
+  ({ overview:renderOverview, items:renderItems, pricing:renderPricing, templates:renderTemplates, documents:renderDocs, issues:renderIssues, dates:renderDates, team:renderTeam })[S.view](page);
   if(keep){ const el = document.getElementById(keep); if(el){ if(keepVal!==null && el.value!==keepVal){ el.value = keepVal; el.dataset.dirty = '1'; } el.focus(); try{ if(sel!==null) el.setSelectionRange(sel, sel); }catch(_){} } }
 }
 
@@ -534,7 +536,7 @@ function renderOverview(page){
   const sections = [...new Set(S.items.map(i=>i.type))].map(t=>({ t, ...counts(S.items.filter(i=>i.type===t)) }));
   const next = S.dates.filter(k=>k.on_date && daysUntil(k.on_date)>=0).sort((a,b)=>a.on_date.localeCompare(b.on_date)).slice(0,5);
   page.innerHTML = `
-    <div class="head"><h1>Overview</h1><div class="spacer"></div><button class="btn" onclick="openExport()">Build response</button></div>
+    <div class="head"><h1>Overview</h1><div class="spacer"></div><a class="btn" href="#/templates">Templates</a><button class="btn" onclick="openUpload()">Upload template</button><button class="btn" onclick="openExport()">Build response</button></div>
     <div class="kpis">
       <div class="kpi"><div class="l">Response due</div><div class="v">${due ? (dd>=0 ? `${dd} days` : 'Passed') : '–'}</div><div class="d">${due ? fmtDate(due, true) : ''}</div></div>
       <div class="kpi"><div class="l">Approved</div><div class="v">${c.approved} <span class="faint" style="font-size:17px">/ ${c.total}</span></div><div class="d">${pct}% complete</div></div>
@@ -606,7 +608,7 @@ function renderItems(page){
   const sections = [...new Set(S.items.filter(i=>!f.type||i.type===f.type).map(i=>i.section).filter(Boolean))];
   const prios = [...new Set(S.items.map(i=>i.priority).filter(Boolean))];
   page.innerHTML = `
-    <div class="head"><h1>Items</h1><span class="faint num">${list.length} of ${S.items.length}</span></div>
+    <div class="head"><h1>Items</h1><span class="faint num">${list.length} of ${S.items.length}</span><div class="spacer"></div>${tplButtons('items')}</div>
     <div class="card">
       <div class="filters">
         <input class="in search" id="fq" placeholder="Search" value="${esc(f.q)}">
@@ -837,7 +839,7 @@ function parentLine(ref){
 function renderPricing(page){
   const tab = S.pricingTab;
   const tabs = [['rates','Rate card'],['matrix','Delivery matrix'],['positions','Storage positions']];
-  page.innerHTML = `<div class="head"><h1>Pricing</h1></div>
+  page.innerHTML = `<div class="head"><h1>Pricing</h1><div class="spacer"></div>${tplButtons(tab)}</div>
     <div class="card"><nav class="tabs">${tabs.map(([k,l])=>`<a href="#/pricing/${k}" class="${k===tab?'on':''}">${l}</a>`).join('')}</nav>
     <div id="pricingBody"></div></div>`;
   const body = $('#pricingBody');
@@ -989,6 +991,257 @@ function renderPositions(body){
   };
 }
 
+
+/* =========================================================================
+   Templates: download what's in the hub as Excel, edit, upload the changes
+   ========================================================================= */
+const YESNO = ['Yes','No'];
+function getv(o, k){ return k.split('.').reduce((a, p) => a==null ? a : a[p], o); }
+const TEMPLATES = {
+  items: { title:'Items', about:'Every item: owners, due dates, answers, compliance, rates and notes', sheet:'Items', kind:'item',
+    rows: () => S.items, key:'Ref',
+    cols: () => [ {h:'Ref',k:'ref',ro:1,w:8}, {h:'Type',k:'type',ro:1,w:12}, {h:'Section',k:'section',ro:1,w:22}, {h:'Item',k:'item',ro:1,w:60,wrap:1},
+      {h:'Owner',k:'owner',t:'owner',w:28}, {h:'Due',k:'due',t:'date',w:13}, {h:'Response or comment',k:'response',w:70,wrap:1},
+      {h:'Compliance',k:'compliance',t:'list',list:COMPLIANCE,w:18}, {h:'AUD ex GST',k:'rate_aud',t:'num',w:12}, {h:'NZD ex GST',k:'rate_nzd',t:'num',w:12},
+      {h:'Attachment reference',k:'attachment_ref',w:22}, {h:'Internal notes',k:'notes',w:40,wrap:1}, {h:'Status',k:'status',ro:1,w:18,show:v=>STATUS[v]||v} ] },
+  rates: { title:'Rate card', about:'Tab 13 rate lines: AUD, NZD and comments', sheet:'Rate card', kind:'item',
+    rows: () => S.items.filter(i=>i.type==='Rate'), key:'Ref',
+    cols: () => [ {h:'Ref',k:'ref',ro:1,w:8}, {h:'Section',k:'section',ro:1,w:14}, {h:'Charge',k:'item',ro:1,w:60,wrap:1},
+      {h:'AUD ex GST',k:'rate_aud',t:'num',w:12}, {h:'NZD ex GST',k:'rate_nzd',t:'num',w:12}, {h:'Comments and inclusions',k:'response',w:60,wrap:1},
+      {h:'Owner',k:'owner',t:'owner',w:28}, {h:'Status',k:'status',ro:1,w:18,show:v=>STATUS[v]||v} ] },
+  matrix: { title:'Delivery matrix', about:'Tab 14: rate per consignment by zone and band, carriers and transit days', sheet:'Delivery matrix', kind:'grid', grid:'matrix',
+    rows: () => S.grid.filter(r=>r.grid==='matrix'), key:'Zone',
+    cols: () => { const b = bandLabels(); return [ {h:'Zone',k:'key',ro:1,w:26}, ...MATRIX_FIELDS.map((f,i)=>({h:b[i],k:'vals.'+f,t:'num',w:14})), {h:'Carrier(s) and transit days',k:'vals.carrier',w:36} ]; } },
+  positions: { title:'Storage positions', about:'Tab 6: pallet, floor and bin positions per SKU', sheet:'Storage positions', kind:'grid', grid:'positions',
+    rows: () => S.grid.filter(r=>r.grid==='positions'), key:'SKU',
+    cols: () => [ {h:'SKU',k:'key',ro:1,w:26}, {h:'Description',k:'info.desc',ro:1,w:40}, {h:'Type',k:'info.type',ro:1,w:14}, {h:'Stored now',k:'info.storage',ro:1,w:20},
+      {h:'SOH Syd',k:'info.syd',ro:1,t:'num',w:10}, {h:'SOH Akl',k:'info.akl',ro:1,t:'num',w:10}, {h:'m³',k:'info.m3',ro:1,t:'num',w:9},
+      {h:'Client est. pallet',k:'info.est_pallet',ro:1,t:'num',w:12}, {h:'Client est. floor',k:'info.est_floor',ro:1,t:'num',w:12}, {h:'Client est. bins',k:'info.est_bins',ro:1,t:'num',w:12},
+      {h:'Pallet',k:'vals.pallet',t:'num',w:10}, {h:'Floor',k:'vals.floor',t:'num',w:10}, {h:'Bins',k:'vals.bins',t:'num',w:10}, {h:'Comment',k:'vals.comment',w:40} ] },
+  issues: { title:'Issues', about:'Issue log. Leave ID blank to add a new issue', sheet:'Issues', kind:'issue', allowNew:true,
+    rows: () => S.issues, key:'ID',
+    cols: () => [ {h:'ID',k:'id',ro:1,w:6}, {h:'Issue',k:'title',w:36}, {h:'Detail',k:'detail',w:60,wrap:1}, {h:'Affects',k:'affects',w:20}, {h:'Action',k:'action',w:50,wrap:1},
+      {h:'Owner',k:'owner',t:'owner',w:28}, {h:'Status',k:'status',t:'list',list:['Open','Resolved','Note'],w:12} ] },
+  dates: { title:'Key dates', about:'Dates and milestones. Leave ID blank to add a new one', sheet:'Key dates', kind:'date', allowNew:true, admin:true,
+    rows: () => S.dates, key:'ID',
+    cols: () => [ {h:'ID',k:'id',ro:1,w:6}, {h:'Date',k:'on_date',t:'date',w:14}, {h:'Or roughly',k:'on_text',w:22}, {h:'What',k:'label',w:50}, {h:'Source',k:'source',w:28} ] },
+  team: { title:'Team', about:'People, roles and access. Add a row to add someone', sheet:'Team', kind:'member', allowNew:true, admin:true,
+    rows: () => S.members, key:'Email',
+    cols: () => [ {h:'Email',k:'email',w:32,keycol:1}, {h:'Name',k:'name',w:24}, {h:'Role',k:'role',t:'list',list:['editor','admin','approver'],w:12},
+      {h:'Active',k:'active',t:'list',list:YESNO,w:8,show:v=>v===false?'No':'Yes'} ] }
+};
+function tplButtons(key){
+  const t = TEMPLATES[key]; if(!t || (t.admin && !isAdmin())) return '';
+  return `<button class="btn" onclick="downloadTemplate('${key}')">Download template</button><button class="btn" onclick="openUpload()">Upload template</button>`;
+}
+function renderTemplates(page){
+  const list = Object.entries(TEMPLATES).filter(([,t]) => !t.admin || isAdmin());
+  page.innerHTML = `<div class="head"><h1>Templates</h1><div class="spacer"></div><button class="btn primary" onclick="openUpload()">Upload template</button></div>
+    <div class="card"><div class="tbl-wrap"><table>
+      <thead><tr><th>Template</th><th>Covers</th><th class="r">Rows</th><th></th></tr></thead>
+      <tbody>${list.map(([k,t]) => `<tr><td class="nowrap"><b>${esc(t.title)}</b></td><td class="muted">${esc(t.about)}</td><td class="r num">${t.rows().length}</td>
+        <td class="r nowrap"><button class="btn sm" onclick="downloadTemplate('${k}')">Download</button></td></tr>`).join('')}</tbody></table></div>
+      <div class="empty">Each template comes filled with what's in the hub now. Change what you need in Excel, keep the column headings, and upload it. You'll see every change before anything is saved.</div></div>`;
+}
+function ownerList(){ return S.members.filter(m=>m.active).map(m=>m.email); }
+async function downloadTemplate(key){
+  const t = TEMPLATES[key];
+  try{
+    await loadExcel();
+    const wb = new ExcelJS.Workbook(); wb.creator = 'PMA RFP hub';
+    const ws = wb.addWorksheet(t.sheet, { views:[{ state:'frozen', ySplit:1, xSplit:1 }] });
+    const cols = t.cols();
+    ws.columns = cols.map(c => ({ header:c.h, key:c.k, width:c.w || 16 }));
+    const lists = wb.addWorksheet('Lists', { state:'veryHidden' });
+    const listCols = {}; let lc = 0;
+    const addList = (name, values) => { lc++; const col = String.fromCharCode(64 + lc); lists.getCell(`${col}1`).value = name; values.forEach((v, i) => lists.getCell(`${col}${i+2}`).value = v); listCols[name] = `Lists!$${col}$2:$${col}$${Math.max(2, values.length+1)}`; };
+    addList('owner', ownerList());
+    cols.filter(c=>c.t==='list').forEach(c => addList(c.h, c.list));
+    const rows = t.rows();
+    rows.forEach(o => {
+      const r = ws.addRow(cols.map(c => {
+        let v = getv(o, c.k); if(c.show) v = c.show(v);
+        if(v===undefined || v===null || v==='') return null;
+        if(c.t==='date'){ const d = parseDate(v); return d ? new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())) : null; }
+        if(c.t==='num') return Number(v);
+        return v;
+      }));
+    });
+    const last = rows.length + (t.allowNew ? 200 : 1);
+    const head = ws.getRow(1); head.font = { bold:true, color:{ argb:'FF0F1B3D' } }; head.height = 30; head.alignment = { vertical:'middle', wrapText:true };
+    cols.forEach((c, i) => {
+      const col = ws.getColumn(i+1);
+      ws.getCell(1, i+1).fill = { type:'pattern', pattern:'solid', fgColor:{ argb: c.ro ? 'FFE1E5EE' : 'FFF7F9FC' } };
+      if(c.ro) ws.getCell(1, i+1).font = { bold:true, color:{ argb:'FF56607D' } };
+      for(let r = 2; r <= last; r++){
+        const cell = ws.getCell(r, i+1);
+        if(c.ro && r <= rows.length + 1){ cell.font = { color:{ argb:'FF56607D' } }; cell.fill = { type:'pattern', pattern:'solid', fgColor:{ argb:'FFF3F5F9' } }; }
+        if(c.wrap) cell.alignment = { wrapText:true, vertical:'top' }; else cell.alignment = { vertical:'top' };
+        if(c.t==='date') cell.numFmt = 'd mmm yyyy';
+        if(c.t==='num' && !c.ro) cell.numFmt = '#,##0.00';
+        if(c.ro) continue;
+        if(c.t==='owner') cell.dataValidation = { type:'list', allowBlank:true, formulae:[listCols.owner], showErrorMessage:false };
+        if(c.t==='list') cell.dataValidation = { type:'list', allowBlank:true, formulae:[listCols[c.h]], showErrorMessage:true, errorTitle:c.h, error:'Pick one from the list' };
+      }
+    });
+    ws.autoFilter = { from:{ row:1, column:1 }, to:{ row:1, column:cols.length } };
+    const blob = new Blob([await wb.xlsx.writeBuffer()], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const name = `${(S.settings.rfp_title || 'RFP').replace(/[^\w .-]+/g, '')} - ${t.title} template ${iso(new Date())}.xlsx`;
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  }catch(e){ toast(errMsg(e), true); }
+}
+
+function cellText(v){
+  if(v===null || v===undefined) return '';
+  if(v instanceof Date) return v;
+  if(typeof v==='object'){
+    if(v.richText) return v.richText.map(t=>t.text).join('');
+    if('result' in v) return cellText(v.result);
+    if(v.text!==undefined) return cellText(v.text);
+    if(v.error) return '';
+  }
+  return v;
+}
+function parseIn(c, raw){
+  // Returns { v } or { err }
+  if(raw instanceof Date){ if(c.t==='date') return { v: `${raw.getUTCFullYear()}-${String(raw.getUTCMonth()+1).padStart(2,'0')}-${String(raw.getUTCDate()).padStart(2,'0')}` }; raw = raw.toISOString().slice(0,10); }
+  const s = typeof raw==='number' ? raw : String(raw).trim();
+  if(s==='' ) return { v:null };
+  if(c.t==='num'){ const n = typeof s==='number' ? s : Number(String(s).replace(/[$,\s]/g,'')); return isNaN(n) ? { err:`"${s}" isn't a number` } : { v:n }; }
+  if(c.t==='date'){
+    if(typeof s==='number'){ const d = new Date(Date.UTC(1899,11,30) + s*86400000); return { v: d.toISOString().slice(0,10) }; }
+    let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/); if(m) return { v:`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}` };
+    m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})$/); if(m){ const y = m[3].length===2 ? '20'+m[3] : m[3]; return { v:`${y}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}` }; }
+    m = s.match(/^(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})$/); if(m){ const k = MONTHS.findIndex(x=>x.toLowerCase()===m[2].toLowerCase()); if(k>=0) return { v:`${m[3]}-${String(k+1).padStart(2,'0')}-${m[1].padStart(2,'0')}` }; }
+    return { err:`"${s}" isn't a date. Use 15/01/2027` };
+  }
+  if(c.t==='list'){ const hit = c.list.find(x => x.toLowerCase()===String(s).toLowerCase()); return hit ? { v:hit } : { err:`"${s}" should be one of: ${c.list.join(', ')}` }; }
+  if(c.t==='owner'){ const t = String(s).toLowerCase(); const m = S.members.find(x => x.email===t || (x.name && x.name.toLowerCase()===t));
+    return m ? { v:m.email } : { err:`"${s}" isn't on the team` }; }
+  return { v:String(s) };
+}
+function norm(c, v){
+  if(v===undefined || v===null || v==='') return null;
+  if(c.show) v = c.show(v);
+  if(c.t==='num') return Number(v);
+  if(c.t==='date'){ const d = parseDate(v); return d ? iso(d) : null; }
+  return String(v);
+}
+
+let uploadInput = null;
+function openUpload(){
+  if(!uploadInput){ uploadInput = document.createElement('input'); uploadInput.type = 'file'; uploadInput.accept = '.xlsx'; uploadInput.onchange = () => { const f = uploadInput.files[0]; uploadInput.value = ''; if(f) readUpload(f); }; }
+  uploadInput.click();
+}
+async function readUpload(file){
+  if(!/\.xlsx$/i.test(file.name)){ toast('Upload the template as an .xlsx file', true); return; }
+  try{
+    await loadExcel();
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await file.arrayBuffer());
+    let key = null, ws = null;
+    for(const [k, t] of Object.entries(TEMPLATES)){ const w = wb.getWorksheet(t.sheet); if(w){ key = k; ws = w; break; } }
+    if(!key){ toast("That file isn't one of the hub's templates. Download a template first.", true); return; }
+    const t = TEMPLATES[key];
+    if(t.admin && !isAdmin()){ toast(`Only an admin can upload the ${t.title} template`, true); return; }
+    showPreview(key, planChanges(key, ws), file.name);
+  }catch(e){ toast(errMsg(e), true); }
+}
+function planChanges(key, ws){
+  const t = TEMPLATES[key], cols = t.cols();
+  const headIdx = {}; ws.getRow(1).eachCell((cell, n) => { headIdx[String(cellText(cell.value)).trim()] = n; });
+  const plan = { changes:[], rows:[], problems:[], reapprove:new Set() };
+  const keyCol = cols.find(c => c.h===t.key);
+  if(!headIdx[t.key]){ plan.problems.push(`The "${t.key}" column is missing. Keep the template's column headings as they are.`); return plan; }
+  const missing = cols.filter(c => !c.ro && !headIdx[c.h]).map(c => c.h);
+  if(missing.length) plan.problems.push(`These columns are missing, so they were left alone: ${missing.join(', ')}`);
+  const seen = new Set();
+  ws.eachRow((row, n) => {
+    if(n===1) return;
+    const kv = String(cellText(row.getCell(headIdx[t.key]).value) ?? '').trim();
+    const editable = cols.filter(c => (!c.ro || c===keyCol && c.keycol) && headIdx[c.h]);
+    const vals = {}; let errs = [];
+    for(const c of editable){ const r = parseIn(c, cellText(row.getCell(headIdx[c.h]).value)); if(r.err) errs.push(`${c.h}: ${r.err}`); else vals[c.k] = r.v; }
+    const blank = Object.values(vals).every(v => v===null);
+    if(!kv && blank) return;
+    let target = null;
+    if(kv){
+      if(t.kind==='member') target = S.members.find(m => m.email===kv.toLowerCase());
+      else if(t.kind==='issue') target = S.issues.find(i => String(i.id)===kv);
+      else if(t.kind==='date') target = S.dates.find(i => String(i.id)===kv);
+      else if(t.kind==='item') target = itemByRef(kv);
+      else target = S.grid.find(r => r.grid===t.grid && r.key===kv);
+    }
+    const label = kv || `Row ${n}`;
+    if(seen.has(label)){ plan.problems.push(`${label} appears twice. Only the first was used.`); return; }
+    seen.add(label);
+    if(errs.length){ plan.problems.push(`${label}: ${errs.join('; ')}`); return; }
+    if(!target && !(t.allowNew && (t.kind==='member' ? kv : !kv))){ plan.problems.push(`${label} isn't in the hub, so it was skipped.`); return; }
+    if(!target){
+      if(t.kind==='issue' && !vals.title){ plan.problems.push(`Row ${n}: a new issue needs an Issue.`); return; }
+      if(t.kind==='date' && !vals.label){ plan.problems.push(`Row ${n}: a new date needs a What.`); return; }
+      if(t.kind==='member' && !/@/.test(kv)){ plan.problems.push(`Row ${n}: "${kv}" isn't an email.`); return; }
+      plan.rows.push({ label: t.kind==='member' ? kv.toLowerCase() : `New: ${vals.title || vals.label}`, isNew:true, vals });
+      Object.entries(vals).forEach(([k, v]) => { if(v!==null) plan.changes.push({ label: t.kind==='member' ? kv.toLowerCase() : 'New', field: cols.find(c=>c.k===k).h, from:'', to:v }); });
+      return;
+    }
+    const patch = {};
+    for(const c of editable){
+      if(c.keycol) continue;
+      const now = norm(c, getv(target, c.k)), next = vals[c.k] ?? null;
+      const nextN = c.t==='list' && c.show ? next : next;
+      if(String(now ?? '') !== String(nextN ?? '')){ patch[c.k] = next; plan.changes.push({ label, field:c.h, from:now ?? '', to:next ?? '' }); }
+    }
+    if(Object.keys(patch).length){
+      plan.rows.push({ label, target, patch });
+      const parent = t.kind==='item' ? target : t.kind==='grid' ? itemByRef(target.item_ref) : null;
+      if(parent && parent.status==='approved' && (t.kind==='grid' || Object.keys(patch).some(k => ANSWER_KEYS.includes(k)))) plan.reapprove.add(parent.ref);
+    }
+  });
+  return plan;
+}
+function showPreview(key, plan, fileName){
+  const t = TEMPLATES[key]; const shown = plan.changes.slice(0, 200);
+  const cut = v => { let s = v instanceof Date ? iso(v) : String(v ?? ''); if(/^\d{4}-\d{2}-\d{2}$/.test(s)) s = fmtDate(s, true); return s.length > 90 ? s.slice(0, 90) + '…' : s; };
+  modal(`Upload: ${t.title}`, `
+    <div><b>${esc(fileName)}</b></div>
+    <div>${plan.changes.length ? `<b class="num">${plan.changes.length}</b> changes to <b class="num">${plan.rows.length}</b> rows.` : 'No changes found.'}
+      ${plan.reapprove.size ? `<div style="color:var(--warning);font-weight:600;margin-top:4px">${plan.reapprove.size} approved ${plan.reapprove.size===1?'item':'items'} will need approving again: ${[...plan.reapprove].map(esc).join(', ')}</div>` : ''}</div>
+    ${plan.problems.length ? `<div><div class="sec-t" style="color:var(--danger)">Not uploaded</div>${plan.problems.slice(0,50).map(p=>`<div class="err" style="font-weight:500">${esc(p)}</div>`).join('')}${plan.problems.length>50?`<div class="faint">and ${plan.problems.length-50} more</div>`:''}</div>` : ''}
+    ${shown.length ? `<div class="tbl-wrap" style="max-height:340px;border:1px solid var(--line);border-radius:8px"><table>
+      <thead><tr><th>Row</th><th>Field</th><th>Now</th><th>New</th></tr></thead>
+      <tbody>${shown.map(c=>`<tr><td class="nowrap"><b>${esc(c.label)}</b></td><td class="nowrap muted">${esc(c.field)}</td><td class="muted">${esc(cut(c.from)) || '<span class="faint">blank</span>'}</td><td>${esc(cut(c.to)) || '<span class="faint">blank</span>'}</td></tr>`).join('')}</tbody></table></div>
+      ${plan.changes.length>200 ? `<div class="faint">Showing the first 200.</div>` : ''}` : ''}
+    <div id="upProg" class="muted"></div>`,
+    [['Cancel'], ...(plan.rows.length ? [[`Save ${plan.changes.length} changes`, async () => { await applyPlan(key, plan); }, true]] : [])]);
+}
+async function applyPlan(key, plan){
+  const t = TEMPLATES[key]; const prog = $('#upProg'); let done = 0, failed = [];
+  const tick = () => { if(prog) prog.textContent = `Saving ${done} of ${plan.rows.length}…`; };
+  tick();
+  if(t.kind==='grid'){
+    const changes = [];
+    plan.rows.forEach(r => Object.entries(r.patch).forEach(([k, v]) => changes.push({ row_id:r.target.id, field:k.replace(/^vals\./, ''), value:v })));
+    try{ await api.setGrids(changes); done = plan.rows.length; }catch(e){ failed.push(errMsg(e)); }
+  } else {
+    for(const r of plan.rows){
+      try{
+        if(t.kind==='item') await api.updateItem(r.target.id, r.patch);
+        else if(t.kind==='issue') await api.saveIssue(r.isNew ? { status:'Open', ...r.vals } : { id:r.target.id, ...r.patch });
+        else if(t.kind==='date') await api.saveDate(r.isNew ? { sort:0, ...r.vals } : { id:r.target.id, ...r.patch });
+        else if(t.kind==='member'){
+          const v = r.isNew ? r.vals : r.patch; const m = { ...v }; if('active' in m) m.active = m.active!=='No';
+          if(r.isNew) await api.addMember({ email:r.label, name:m.name ?? null, role:m.role || 'editor', ...(('active' in m) ? { active:m.active } : {}) });
+          else await api.updateMember(r.target.email, m);
+        }
+        done++; tick();
+      }catch(e){ failed.push(`${r.label}: ${errMsg(e)}`); }
+    }
+  }
+  setData(await api.loadAll()); renderPage(); if(S.panel) drawPanel();
+  if(failed.length){ toast(`${done} saved. ${failed.length} failed: ${failed[0]}`, true); return false; }
+  toast(`${plan.changes.length} changes saved`);
+}
+
 /* =========================================================================
    Documents
    ========================================================================= */
@@ -1056,7 +1309,7 @@ function renderDocs(page){
 function renderIssues(page){
   const list = [...S.issues].sort((a,b)=> (a.status==='Open'?0:1)-(b.status==='Open'?0:1) || a.sort-b.sort || a.id-b.id);
   page.innerHTML = `
-    <div class="head"><h1>Issues</h1><span class="faint num">${S.issues.filter(i=>i.status==='Open').length} open</span><div class="spacer"></div><button class="btn primary" onclick="editIssue()">Add issue</button></div>
+    <div class="head"><h1>Issues</h1><span class="faint num">${S.issues.filter(i=>i.status==='Open').length} open</span><div class="spacer"></div>${tplButtons('issues')}<button class="btn primary" onclick="editIssue()">Add issue</button></div>
     <div class="card">${list.length ? `<div class="tbl-wrap page-tbl"><table>
       <thead><tr><th>Issue</th><th>Affects</th><th>Action</th><th>Owner</th><th>Status</th></tr></thead>
       <tbody>${list.map(i=>`<tr class="click" onclick="editIssue(${i.id})"><td style="min-width:260px"><b>${esc(i.title)}</b>${i.detail?`<div class="muted">${esc(i.detail)}</div>`:''}</td>
@@ -1087,7 +1340,7 @@ function editIssue(id){
 function renderDates(page){
   const list = [...S.dates].sort((a,b)=> (a.on_date&&b.on_date ? a.on_date.localeCompare(b.on_date) : (a.on_date?-1:b.on_date?1:0)) || a.sort-b.sort);
   page.innerHTML = `
-    <div class="head"><h1>Key dates</h1><div class="spacer"></div>${isAdmin()?'<button class="btn" onclick="editSettings()">Response details</button><button class="btn primary" onclick="editDate()">Add date</button>':''}</div>
+    <div class="head"><h1>Key dates</h1><div class="spacer"></div>${isAdmin()?tplButtons('dates')+'<button class="btn" onclick="editSettings()">Response details</button><button class="btn primary" onclick="editDate()">Add date</button>':''}</div>
     <div class="card">${list.length ? `<div class="tbl-wrap"><table>
       <thead><tr><th>Date</th><th class="r">Days</th><th>What</th><th>Source</th></tr></thead>
       <tbody>${list.map(k => { const n = k.on_date ? daysUntil(k.on_date) : null;
@@ -1128,7 +1381,7 @@ function editSettings(){
 function renderTeam(page){
   const by = e => S.items.filter(i=>i.owner===e);
   page.innerHTML = `
-    <div class="head"><h1>Team</h1><div class="spacer"></div>${isAdmin()?'<button class="btn primary" onclick="addPerson()">Add person</button>':''}</div>
+    <div class="head"><h1>Team</h1><div class="spacer"></div>${isAdmin()?tplButtons('team')+'<button class="btn primary" onclick="addPerson()">Add person</button>':''}</div>
     <div class="card"><div class="tbl-wrap"><table>
       <thead><tr><th>Name</th><th>Email</th><th>Role</th><th class="r">Items</th><th class="r">Approved</th><th class="hide-sm">Last seen</th>${isAdmin()?'<th></th>':''}</tr></thead>
       <tbody>${S.members.map(m => { const mine = by(m.email);
