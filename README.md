@@ -31,7 +31,7 @@ Only the approver or the owner can make someone an approver, and only the owner 
 1. Go to **Authentication**, then **Sign In / Providers**. Leave **Email** on and turn **Allow new users to sign up** off. With sign-up off, nobody can create an account in someone else's name.
 2. Go to **Authentication**, then **Users**. For each person, click **Add user**, then **Create new user**. Enter their PMA email and a starting password, and tick **Auto Confirm User**. Send them the password separately. They can change it under **Account** in the hub.
 3. Everyone also needs to be on the hub's **Team** page with the same email. People in the seed file are already there.
-4. Go to **Authentication**, then **URL Configuration**, and set the Site URL to `https://formalitygroup.github.io/rfp-hub/`.
+4. Go to **Authentication**, then **URL Configuration**, and set the Site URL to `https://rfphub.mdev.nz/`.
 
 ### 3. Connect the site
 
@@ -41,7 +41,7 @@ With `config.js` left empty, the site opens in demo mode with sample data.
 
 ### 4. Hosting
 
-Go to **Settings**, then **Pages**, and choose **Deploy from a branch**: `main`, root. The site is served at https://formalitygroup.github.io/rfp-hub/
+Go to **Settings**, then **Pages**, and choose **Deploy from a branch**: `main`, root. The site is served at https://rfphub.mdev.nz/
 
 ## Templates and uploads
 
