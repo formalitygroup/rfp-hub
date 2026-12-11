@@ -3,7 +3,7 @@
 // Leave url empty to open the hub in demo mode with sample data, saved nowhere.
 // Set microsoft to true once the Azure (Microsoft) provider is set up in Supabase.
 window.RFP_CFG = {
-  url: '',
-  key: '',
+  url: 'https://fmwipzvycmffsugjgees.supabase.co',
+  key: 'sb_publishable_5AI4a1RDezolTe1Gekd0uQ_rzXp1z3I',
   microsoft: false
 };
