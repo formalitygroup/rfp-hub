@@ -151,6 +151,7 @@ label.f .in{color:var(--ink);font-size:13.5px;font-weight:500}
 /* Modal */
 .modal-bg{position:fixed;inset:0;background:rgba(15,27,61,.28);z-index:40;display:flex;align-items:center;justify-content:center;padding:20px}
 .modal{background:var(--surface);border-radius:16px;width:min(560px,100%);max-height:calc(100vh - 40px);display:flex;flex-direction:column;box-shadow:0 12px 40px rgba(15,27,61,.18)}
+.modal.wide{width:min(1100px,100%)}
 .modal-h{height:56px;display:flex;align-items:center;padding:0 20px;border-bottom:1px solid var(--line);flex:none}
 .modal-h h2{font-size:15px}
 .modal-b{padding:20px;overflow:auto;display:flex;flex-direction:column;gap:14px}
@@ -256,14 +257,16 @@ const st = s => `<span class="st st-${esc(s)}">${esc(STATUS[s]||s)}</span>`;
    State
    ========================================================================= */
 const S = {
-  user:null, settings:{}, members:[], items:[], issues:[], dates:[], docs:[], links:[], activity:[], grid:[],
+  user:null, settings:{}, members:[], items:[], issues:[], dates:[], docs:[], links:[], activity:[], grid:[], uploads:[],
   pricingTab:'rates', posF:{ q:'', type:'' },
   view:'overview', openRef:null, panel:null,
   f:{ q:'', type:'', section:'', status:'', owner:'', priority:'' }, docF:{ q:'', cat:'' }
 };
 const role = () => S.user?.role;
 const isApprover = () => role()==='approver';
-const isAdmin = () => role()==='admin' || role()==='approver';
+const isAdmin = () => ['admin','approver','owner'].includes(role());
+const isOwner = () => role()==='owner';
+const canReview = () => isApprover() || isOwner();
 const member = e => S.members.find(m=>m.email===e);
 const nameOf = e => e ? (member(e)?.name || e.split('@')[0]) : '';
 const approver = () => S.members.find(m=>m.role==='approver' && m.active);
@@ -285,7 +288,7 @@ function liveApi(){
     async changePassword(password){ return ok(await sb.auth.updateUser({ password })); },
     async touch(){ return ok(await sb.rpc('touch_me')); },
     async loadAll(){
-      const [settings, members, items, issues, dates, docs, links, activity, grid] = await Promise.all([
+      const [settings, members, items, issues, dates, docs, links, activity, grid, uploads] = await Promise.all([
         sb.from('settings').select('*'),
         sb.from('members').select('*').order('name'),
         sb.from('items').select('*').order('sort'),
@@ -294,16 +297,18 @@ function liveApi(){
         sb.from('documents').select('*').order('created_at', { ascending:false }),
         sb.from('doc_links').select('*'),
         sb.from('activity').select('*').order('at', { ascending:false }).limit(300),
-        sb.from('grid_rows').select('*').order('grid').order('sort')
+        sb.from('grid_rows').select('*').order('grid').order('sort'),
+        sb.from('uploads').select('*').order('submitted_at', { ascending:false }).limit(200)
       ].map(p => p.then(ok)));
-      return { settings, members, items, issues, dates, docs, links, activity, grid };
+      return { settings, members, items, issues, dates, docs, links, activity, grid, uploads };
     },
     async reload(table){
       const q = { items:()=>sb.from('items').select('*').order('sort'), members:()=>sb.from('members').select('*').order('name'),
         issues:()=>sb.from('issues').select('*').order('sort').order('id'), key_dates:()=>sb.from('key_dates').select('*').order('sort').order('id'),
         documents:()=>sb.from('documents').select('*').order('created_at',{ascending:false}), doc_links:()=>sb.from('doc_links').select('*'),
         activity:()=>sb.from('activity').select('*').order('at',{ascending:false}).limit(300), settings:()=>sb.from('settings').select('*'),
-        grid_rows:()=>sb.from('grid_rows').select('*').order('grid').order('sort') }[table];
+        grid_rows:()=>sb.from('grid_rows').select('*').order('grid').order('sort'),
+        uploads:()=>sb.from('uploads').select('*').order('submitted_at',{ascending:false}).limit(200) }[table];
       return q ? ok(await q()) : null;
     },
     async updateItem(id, patch){ return ok(await sb.from('items').update(patch).eq('id', id).select().single()); },
@@ -334,6 +339,8 @@ function liveApi(){
     async saveSetting(key, value){ ok(await sb.from('settings').update({ value }).eq('key', key)); },
     async setGrid(row_id, field, value){ return ok(await sb.rpc('set_grid_value', { row_id, field, value: value===null ? null : String(value) })); },
     async copyEstimate(){ return ok(await sb.rpc('copy_estimate')); },
+    async addUpload(u){ return ok(await sb.from('uploads').insert(u).select().single()); },
+    async updateUpload(id, patch){ return ok(await sb.from('uploads').update(patch).eq('id', id).select().single()); },
     async setGrids(changes){ return ok(await sb.rpc('set_grid_values', { changes: changes.map(c => ({ row_id:c.row_id, field:c.field, value: c.value===null ? null : String(c.value) })) })); },
     subscribe(onChange){
       sb.channel('rfp-hub').on('postgres_changes', { event:'*', schema:'public' }, p => onChange(p.table, p)).subscribe();
@@ -350,10 +357,10 @@ function demoApi(){
   const db = {
     settings:[{key:'rfp_title',value:'Sample client 3PL RFP'},{key:'client',value:'Sample client'},{key:'due_date',value:d(27)},{key:'allowed_domains',value:'pmaglobal.co'}],
     members:[
-      {email:'alex@pmaglobal.co',name:'Alex Morgan',role:'admin',active:true,last_seen:now()},
+      {email:'alex@pmaglobal.co',name:'Alex Morgan',role:'owner',active:true,last_seen:now()},
       {email:'tia@pmaglobal.co',name:'Tia',role:'approver',active:true,last_seen:now()},
       {email:'jordan@pmaglobal.co',name:'Jordan Lee',role:'editor',active:true,last_seen:null}],
-    items:[], issues:[], key_dates:[], documents:[], doc_links:[], activity:[], comments:[], grid_rows:[]
+    items:[], issues:[], key_dates:[], documents:[], doc_links:[], activity:[], comments:[], grid_rows:[], uploads:[]
   };
   let seq = 100;
   const add = (ref,type,section,item,extra={}) => db.items.push(Object.assign({ id:++seq, ref, type, section, item, guidance:null, priority:null, where_goes:null, sort:seq,
@@ -397,7 +404,7 @@ function demoApi(){
     async session(){ return { user:{ email:me.email } }; },
     async signIn(){}, async signInMicrosoft(){}, async signOut(){}, async changePassword(){},
     async touch(){ return { member:true, email:me.email, name:me.name, role:me.role }; },
-    async loadAll(){ return copy({ settings:db.settings, members:db.members, items:db.items, issues:db.issues, dates:db.key_dates, docs:db.documents, links:db.doc_links, activity:db.activity, grid:db.grid_rows }); },
+    async loadAll(){ return copy({ settings:db.settings, members:db.members, items:db.items, issues:db.issues, dates:db.key_dates, docs:db.documents, links:db.doc_links, activity:db.activity, grid:db.grid_rows, uploads:db.uploads }); },
     async reload(t){ return copy(db[t]); },
     async updateItem(id, patch){
       const old = db.items.find(i=>i.id===id); const n = Object.assign({}, old, patch);
@@ -444,6 +451,15 @@ function demoApi(){
       fire('grid_rows'); return copy(r);
     },
     async setGrids(changes){ for(const c of changes) await this.setGrid(c.row_id, c.field, c.value); return changes.length; },
+    async addUpload(u){ if(u.status && u.status!=='pending' && !['approver','owner'].includes(me.role)) throw new Error('Uploads go to the approver for review');
+      const x = { id:++seq, status:'pending', submitted_by:me.email, submitted_at:now(), reviewed_by:null, reviewed_at:null, review_note:null, ...copy(u) };
+      if(x.status!=='pending'){ x.reviewed_by=me.email; x.reviewed_at=now(); }
+      db.uploads.unshift(x); log(x.status==='pending'?'upload_sent':'upload_saved', null, x.template+'|'+x.change_count); fire('uploads'); fire('activity'); return copy(x); },
+    async updateUpload(id, patch){ const x = db.uploads.find(u=>u.id===id); if(x.status!=='pending') throw new Error('This upload has already been dealt with');
+      if(patch.status==='withdrawn'){ if(x.submitted_by!==me.email && me.role!=='owner') throw new Error('Only the person who uploaded it can withdraw it'); }
+      else if(me.role!=='approver') throw new Error('Only the approver can review uploads');
+      Object.assign(x, copy(patch)); if(patch.status!=='withdrawn'){ x.reviewed_by=me.email; x.reviewed_at=now(); }
+      log('upload_'+patch.status, null, x.template+'|'+x.submitted_by); fire('uploads'); fire('activity'); return copy(x); },
     async copyEstimate(){ let n=0; db.grid_rows.filter(r=>r.grid==='positions' && !['pallet','floor','bins'].some(k=>k in r.vals)).forEach(r=>{ r.vals={...r.vals,pallet:r.info.est_pallet,floor:r.info.est_floor,bins:r.info.est_bins}; n++; }); fire('grid_rows'); return n; },
     subscribe(f){ listeners.push(f); }
   };
@@ -456,9 +472,9 @@ const api = DEMO ? demoApi() : liveApi();
    ========================================================================= */
 function setData(d){
   S.settings = Object.fromEntries((d.settings||[]).map(s=>[s.key,s.value]));
-  S.members = d.members; S.items = d.items; S.issues = d.issues; S.dates = d.dates; S.docs = d.docs; S.links = d.links; S.activity = d.activity; S.grid = d.grid || [];
+  S.members = d.members; S.items = d.items; S.issues = d.issues; S.dates = d.dates; S.docs = d.docs; S.links = d.links; S.activity = d.activity; S.grid = d.grid || []; S.uploads = d.uploads || [];
 }
-const TABLE_KEY = { items:'items', members:'members', issues:'issues', key_dates:'dates', documents:'docs', doc_links:'links', activity:'activity', settings:'settings', grid_rows:'grid' };
+const TABLE_KEY = { items:'items', members:'members', issues:'issues', key_dates:'dates', documents:'docs', doc_links:'links', activity:'activity', settings:'settings', grid_rows:'grid', uploads:'uploads' };
 const pending = new Set();
 const flush = debounce(async () => {
   const tables = [...pending]; pending.clear();
@@ -475,7 +491,7 @@ function onRemote(table){ if(TABLE_KEY[table]){ pending.add(table); flush(); } i
 /* =========================================================================
    Shell
    ========================================================================= */
-const VIEWS = [['overview','Overview'],['items','Items'],['pricing','Pricing'],['documents','Documents'],['issues','Issues'],['dates','Key dates'],['team','Team'],['templates','Templates']];
+const VIEWS = [['overview','Overview'],['items','Items'],['pricing','Pricing'],['documents','Documents'],['issues','Issues'],['dates','Key dates'],['team','Team'],['uploads','Uploads']];
 function shell(){
   const u = S.user;
   $('#app').innerHTML = `
@@ -496,10 +512,10 @@ function shell(){
   $('#menuBtn').onclick = openAccount;
   if(DEMO) $('#demoAs').onchange = async e => { api.setUser(e.target.value); S.user = await api.touch(); shell(); renderPage(); if(S.openRef) openPanel(S.openRef); };
 }
-function roleName(r){ return { editor:'Editor', admin:'Admin', approver:'Approver' }[r] || r; }
+function roleName(r){ return { editor:'Editor', admin:'Admin', approver:'Approver', owner:'Owner' }[r] || r; }
 
 function route(){
-  const h = location.hash.replace(/^#\/?/, '').split('/');
+  const h = location.hash.replace(/^#\/?/, '').split('/'); if(h[0]==='templates') h[0] = 'uploads';
   S.view = VIEWS.some(v=>v[0]===h[0]) ? h[0] : 'overview';
   const ref = h[0]==='items' && h[1] ? decodeURIComponent(h[1]) : null;
   if(h[0]==='pricing' && ['rates','matrix','positions'].includes(h[1])) S.pricingTab = h[1];
@@ -513,12 +529,13 @@ function renderPage(){
   const t = $('#rfpTitle'); if(t) t.textContent = S.settings.rfp_title || 'RFP hub';
   const mine = S.items.filter(i=>i.status==='for_approval').length;
   const c = $('[data-count="items"]'); if(c) c.textContent = isApprover() && mine ? mine : '';
+  const uc = $('[data-count="uploads"]'); if(uc){ const n = S.uploads.filter(u=>u.status==='pending').length; uc.textContent = canReview() && n ? n : ''; }
   const io = $('[data-count="issues"]'); if(io) io.textContent = S.issues.filter(i=>i.status==='Open').length || '';
   const page = $('#page'); if(!page) return;
   const keep = document.activeElement && page.contains(document.activeElement) ? document.activeElement.id : null;
   let sel = null; try{ sel = keep && document.activeElement.selectionStart; }catch(_){}
   const keepVal = keep && 'value' in document.activeElement ? document.activeElement.value : null;
-  ({ overview:renderOverview, items:renderItems, pricing:renderPricing, templates:renderTemplates, documents:renderDocs, issues:renderIssues, dates:renderDates, team:renderTeam })[S.view](page);
+  ({ overview:renderOverview, items:renderItems, pricing:renderPricing, uploads:renderUploads, documents:renderDocs, issues:renderIssues, dates:renderDates, team:renderTeam })[S.view](page);
   if(keep){ const el = document.getElementById(keep); if(el){ if(keepVal!==null && el.value!==keepVal){ el.value = keepVal; el.dataset.dirty = '1'; } el.focus(); try{ if(sel!==null) el.setSelectionRange(sel, sel); }catch(_){} } }
 }
 
@@ -536,7 +553,7 @@ function renderOverview(page){
   const sections = [...new Set(S.items.map(i=>i.type))].map(t=>({ t, ...counts(S.items.filter(i=>i.type===t)) }));
   const next = S.dates.filter(k=>k.on_date && daysUntil(k.on_date)>=0).sort((a,b)=>a.on_date.localeCompare(b.on_date)).slice(0,5);
   page.innerHTML = `
-    <div class="head"><h1>Overview</h1><div class="spacer"></div><a class="btn" href="#/templates">Templates</a><button class="btn" onclick="openUpload()">Upload template</button><button class="btn" onclick="openExport()">Build response</button></div>
+    <div class="head"><h1>Overview</h1><div class="spacer"></div><a class="btn" href="#/uploads">Templates</a><button class="btn" onclick="openUpload()">Upload template</button><button class="btn" onclick="openExport()">Build response</button></div>
     <div class="kpis">
       <div class="kpi"><div class="l">Response due</div><div class="v">${due ? (dd>=0 ? `${dd} days` : 'Passed') : '–'}</div><div class="d">${due ? fmtDate(due, true) : ''}</div></div>
       <div class="kpi"><div class="l">Approved</div><div class="v">${c.approved} <span class="faint" style="font-size:17px">/ ${c.total}</span></div><div class="d">${pct}% complete</div></div>
@@ -545,6 +562,7 @@ function renderOverview(page){
     </div>
     <div class="grid">
       <div class="stack">
+        ${canReview() && S.uploads.some(u=>u.status==='pending') ? uploadsCard(true) : ''}
         ${isApprover() ? itemCard(`Waiting for your approval`, waiting, 'Nothing waiting for approval.') : ''}
         ${itemCard('My items', mine, 'Nothing assigned to you.')}
         <div class="card"><div class="card-h"><h2>Progress by type</h2></div><div class="tbl-wrap"><table>
@@ -587,6 +605,13 @@ function activityText(a, withRef){
   if(a.action==='due') return `${who} set${on} due ${a.detail ? fmtDate(a.detail) : 'to none'}`;
   if(a.action==='comment') return `${who} commented${on ? ' on'+on : ''}: <span class="muted">${esc(a.detail)}</span>`;
   if(a.action==='upload') return `${who} uploaded ${esc(a.detail)}`;
+  if(a.action.startsWith('upload_')){
+    const [tk, x] = String(a.detail||'').split('|'); const tn = TEMPLATES[tk]?.title || tk;
+    if(a.action==='upload_sent') return `${who} sent an upload for review: ${esc(tn)}, ${esc(x)} changes`;
+    if(a.action==='upload_saved') return `${who} saved an upload: ${esc(tn)}, ${esc(x)} changes`;
+    const verb = { applied:'applied', partly_applied:'partly applied', rejected:'rejected', withdrawn:'withdrew' }[a.action.slice(7)] || 'reviewed';
+    return a.action==='upload_withdrawn' ? `${who} withdrew an upload: ${esc(tn)}` : `${who} ${verb} ${esc(nameOf(x))}'s upload: ${esc(tn)}`;
+  }
   return `${who} ${esc(a.action)}${on}`;
 }
 function go(ref){ location.hash = '#/items/' + encodeURIComponent(ref); }
@@ -1027,21 +1052,43 @@ const TEMPLATES = {
     cols: () => [ {h:'ID',k:'id',ro:1,w:6}, {h:'Date',k:'on_date',t:'date',w:14}, {h:'Or roughly',k:'on_text',w:22}, {h:'What',k:'label',w:50}, {h:'Source',k:'source',w:28} ] },
   team: { title:'Team', about:'People, roles and access. Add a row to add someone', sheet:'Team', kind:'member', allowNew:true, admin:true,
     rows: () => S.members, key:'Email',
-    cols: () => [ {h:'Email',k:'email',w:32,keycol:1}, {h:'Name',k:'name',w:24}, {h:'Role',k:'role',t:'list',list:['editor','admin','approver'],w:12},
+    cols: () => [ {h:'Email',k:'email',w:32,keycol:1}, {h:'Name',k:'name',w:24}, {h:'Role',k:'role',t:'list',list:['editor','admin','approver','owner'],w:12},
       {h:'Active',k:'active',t:'list',list:YESNO,w:8,show:v=>v===false?'No':'Yes'} ] }
 };
 function tplButtons(key){
   const t = TEMPLATES[key]; if(!t || (t.admin && !isAdmin())) return '';
   return `<button class="btn" onclick="downloadTemplate('${key}')">Download template</button><button class="btn" onclick="openUpload()">Upload template</button>`;
 }
-function renderTemplates(page){
+function uploadsCard(compact){
+  const pend = S.uploads.filter(u=>u.status==='pending');
+  return `<div class="card"><div class="card-h"><h2>Uploads waiting for review</h2><div class="spacer"></div>${compact ? '<a href="#/uploads">All uploads</a>' : `<span class="faint num">${pend.length}</span>`}</div>
+    ${pend.length ? `<div class="tbl-wrap"><table><thead><tr><th>Template</th><th>From</th><th class="r">Changes</th><th>Sent</th><th></th></tr></thead><tbody>
+      ${pend.map(u=>`<tr class="click" onclick="openReview(${u.id})"><td class="nowrap"><b>${esc(TEMPLATES[u.template]?.title||u.template)}</b>${u.note?`<div class="muted">${esc(u.note)}</div>`:''}</td>
+        <td class="nowrap">${esc(nameOf(u.submitted_by))}</td><td class="r num">${u.change_count}</td><td class="nowrap faint">${fmtWhen(u.submitted_at)}</td>
+        <td class="r"><button class="btn sm ${isApprover()?'primary':''}">${isApprover() ? 'Review' : 'View'}</button></td></tr>`).join('')}</tbody></table></div>`
+      : '<div class="empty">Nothing waiting.</div>'}</div>`;
+}
+const UP_STATUS = { pending:'Waiting for review', applied:'Applied', partly_applied:'Partly applied', rejected:'Not applied', withdrawn:'Withdrawn' };
+const UP_CLASS = { pending:'for_approval', applied:'approved', partly_applied:'drafting', rejected:'changes_requested', withdrawn:'not_started' };
+function renderUploads(page){
   const list = Object.entries(TEMPLATES).filter(([,t]) => !t.admin || isAdmin());
-  page.innerHTML = `<div class="head"><h1>Templates</h1><div class="spacer"></div><button class="btn primary" onclick="openUpload()">Upload template</button></div>
-    <div class="card"><div class="tbl-wrap"><table>
+  const mine = S.uploads.filter(u => canReview() || u.submitted_by===S.user.email);
+  const done = mine.filter(u=>u.status!=='pending');
+  page.innerHTML = `<div class="head"><h1>Uploads</h1><div class="spacer"></div><button class="btn primary" onclick="openUpload()">Upload template</button></div>
+    <div class="stack">
+    ${canReview() ? uploadsCard(false) : (mine.some(u=>u.status==='pending') ? `<div class="card"><div class="card-h"><h2>Waiting for ${esc(approverName())}</h2></div><div class="tbl-wrap"><table><tbody>
+      ${mine.filter(u=>u.status==='pending').map(u=>`<tr class="click" onclick="openReview(${u.id})"><td><b>${esc(TEMPLATES[u.template]?.title||u.template)}</b></td><td class="r num">${u.change_count} changes</td><td class="faint nowrap">${fmtWhen(u.submitted_at)}</td><td class="r"><button class="btn sm">View</button></td></tr>`).join('')}</tbody></table></div></div>` : '')}
+    <div class="card"><div class="card-h"><h2>Templates</h2></div><div class="tbl-wrap"><table>
       <thead><tr><th>Template</th><th>Covers</th><th class="r">Rows</th><th></th></tr></thead>
       <tbody>${list.map(([k,t]) => `<tr><td class="nowrap"><b>${esc(t.title)}</b></td><td class="muted">${esc(t.about)}</td><td class="r num">${t.rows().length}</td>
         <td class="r nowrap"><button class="btn sm" onclick="downloadTemplate('${k}')">Download</button></td></tr>`).join('')}</tbody></table></div>
-      <div class="empty">Each template comes filled with what's in the hub now. Change what you need in Excel, keep the column headings, and upload it. You'll see every change before anything is saved.</div></div>`;
+      <div class="empty">Each template comes filled with what's in the hub now. Change what you need in Excel, keep the column headings, and upload it. ${isApprover() ? 'Your uploads save once you confirm them.' : isOwner() ? `You can save your uploads straight away or send them to ${esc(approverName())}.` : `Uploads go to ${esc(approverName())} to review before anything changes.`}</div></div>
+    ${done.length ? `<div class="card"><div class="card-h"><h2>History</h2></div><div class="tbl-wrap" style="max-height:420px"><table>
+      <thead><tr><th>Template</th><th>From</th><th class="r">Changes</th><th>Sent</th><th>Result</th><th>Reviewed</th></tr></thead>
+      <tbody>${done.map(u=>`<tr class="click" onclick="openReview(${u.id})"><td class="nowrap"><b>${esc(TEMPLATES[u.template]?.title||u.template)}</b></td><td class="nowrap">${esc(nameOf(u.submitted_by))}</td>
+        <td class="r num">${u.change_count}</td><td class="nowrap faint">${fmtWhen(u.submitted_at)}</td><td><span class="st st-${UP_CLASS[u.status]}">${UP_STATUS[u.status]}</span></td>
+        <td class="nowrap muted">${u.reviewed_by ? esc(nameOf(u.reviewed_by)) + ', ' + fmtWhen(u.reviewed_at) : ''}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
+    </div>`;
 }
 function ownerList(){ return S.members.filter(m=>m.active).map(m=>m.email); }
 async function downloadTemplate(key){
@@ -1146,10 +1193,17 @@ async function readUpload(file){
     showPreview(key, planChanges(key, ws), file.name);
   }catch(e){ toast(errMsg(e), true); }
 }
+function targetFor(t, tid){
+  if(t.kind==='member') return S.members.find(m => m.email===tid);
+  if(t.kind==='issue') return S.issues.find(i => i.id===tid);
+  if(t.kind==='date') return S.dates.find(i => i.id===tid);
+  if(t.kind==='item') return itemById(tid);
+  return S.grid.find(r => r.id===tid);
+}
 function planChanges(key, ws){
   const t = TEMPLATES[key], cols = t.cols();
   const headIdx = {}; ws.getRow(1).eachCell((cell, n) => { headIdx[String(cellText(cell.value)).trim()] = n; });
-  const plan = { changes:[], rows:[], problems:[], reapprove:new Set() };
+  const plan = { rows:[], problems:[], count:0 };
   const keyCol = cols.find(c => c.h===t.key);
   if(!headIdx[t.key]){ plan.problems.push(`The "${t.key}" column is missing. Keep the template's column headings as they are.`); return plan; }
   const missing = cols.filter(c => !c.ro && !headIdx[c.h]).map(c => c.h);
@@ -1159,15 +1213,13 @@ function planChanges(key, ws){
     if(n===1) return;
     const kv = String(cellText(row.getCell(headIdx[t.key]).value) ?? '').trim();
     const editable = cols.filter(c => (!c.ro || c===keyCol && c.keycol) && headIdx[c.h]);
-    const vals = {}; let errs = [];
+    const vals = {}; const errs = [];
     for(const c of editable){ const r = parseIn(c, cellText(row.getCell(headIdx[c.h]).value)); if(r.err) errs.push(`${c.h}: ${r.err}`); else vals[c.k] = r.v; }
-    const blank = Object.values(vals).every(v => v===null);
-    if(!kv && blank) return;
+    if(!kv && Object.values(vals).every(v => v===null)) return;
     let target = null;
     if(kv){
       if(t.kind==='member') target = S.members.find(m => m.email===kv.toLowerCase());
-      else if(t.kind==='issue') target = S.issues.find(i => String(i.id)===kv);
-      else if(t.kind==='date') target = S.dates.find(i => String(i.id)===kv);
+      else if(t.kind==='issue' || t.kind==='date') target = targetFor(t, Number(kv));
       else if(t.kind==='item') target = itemByRef(kv);
       else target = S.grid.find(r => r.grid===t.grid && r.key===kv);
     }
@@ -1180,66 +1232,154 @@ function planChanges(key, ws){
       if(t.kind==='issue' && !vals.title){ plan.problems.push(`Row ${n}: a new issue needs an Issue.`); return; }
       if(t.kind==='date' && !vals.label){ plan.problems.push(`Row ${n}: a new date needs a What.`); return; }
       if(t.kind==='member' && !/@/.test(kv)){ plan.problems.push(`Row ${n}: "${kv}" isn't an email.`); return; }
-      plan.rows.push({ label: t.kind==='member' ? kv.toLowerCase() : `New: ${vals.title || vals.label}`, isNew:true, vals });
-      Object.entries(vals).forEach(([k, v]) => { if(v!==null) plan.changes.push({ label: t.kind==='member' ? kv.toLowerCase() : 'New', field: cols.find(c=>c.k===k).h, from:'', to:v }); });
-      return;
+      const patch = {}; Object.entries(vals).forEach(([k, v]) => { if(v!==null && !(t.kind==='member' && k==='email')) patch[k] = v; });
+      const lab = t.kind==='member' ? kv.toLowerCase() : `New: ${vals.title || vals.label}`;
+      plan.rows.push({ label:lab, tid: t.kind==='member' ? kv.toLowerCase() : null, isNew:true, patch, from:{} });
+      plan.count += Object.keys(patch).length; return;
     }
-    const patch = {};
+    const patch = {}, from = {};
     for(const c of editable){
       if(c.keycol) continue;
       const now = norm(c, getv(target, c.k)), next = vals[c.k] ?? null;
-      const nextN = c.t==='list' && c.show ? next : next;
-      if(String(now ?? '') !== String(nextN ?? '')){ patch[c.k] = next; plan.changes.push({ label, field:c.h, from:now ?? '', to:next ?? '' }); }
+      if(String(now ?? '') !== String(next ?? '')){ patch[c.k] = next; from[c.k] = now; }
     }
     if(Object.keys(patch).length){
-      plan.rows.push({ label, target, patch });
-      const parent = t.kind==='item' ? target : t.kind==='grid' ? itemByRef(target.item_ref) : null;
-      if(parent && parent.status==='approved' && (t.kind==='grid' || Object.keys(patch).some(k => ANSWER_KEYS.includes(k)))) plan.reapprove.add(parent.ref);
+      plan.rows.push({ label, tid: t.kind==='member' ? target.email : target.id, isNew:false, patch, from });
+      plan.count += Object.keys(patch).length;
     }
   });
   return plan;
 }
+function reapproveList(key, rows){
+  const t = TEMPLATES[key]; const out = new Set();
+  rows.forEach(r => { if(r.isNew) return; const tg = targetFor(t, r.tid); if(!tg) return;
+    const parent = t.kind==='item' ? tg : t.kind==='grid' ? itemByRef(tg.item_ref) : null;
+    if(parent && parent.status==='approved' && (t.kind==='grid' || Object.keys(r.patch).some(k => ANSWER_KEYS.includes(k)))) out.add(parent.ref); });
+  return [...out];
+}
+const cutv = v => { let s = v instanceof Date ? iso(v) : String(v ?? ''); if(/^\d{4}-\d{2}-\d{2}$/.test(s)) s = fmtDate(s, true); return s.length > 120 ? s.slice(0, 120) + '…' : s; };
+function showVal(key, k, v){ const c = TEMPLATES[key].cols().find(c => c.k===k); return c && c.t==='owner' && v ? nameOf(v) : v; }
+function fieldName(key, k){ const c = TEMPLATES[key].cols().find(c => c.k===k); return c ? c.h : k; }
 function showPreview(key, plan, fileName){
-  const t = TEMPLATES[key]; const shown = plan.changes.slice(0, 200);
-  const cut = v => { let s = v instanceof Date ? iso(v) : String(v ?? ''); if(/^\d{4}-\d{2}-\d{2}$/.test(s)) s = fmtDate(s, true); return s.length > 90 ? s.slice(0, 90) + '…' : s; };
+  const t = TEMPLATES[key];
+  const lines = plan.rows.flatMap(r => Object.entries(r.patch).map(([k, v]) => ({ label:r.label, field:fieldName(key, k), from:showVal(key, k, r.from[k]), to:showVal(key, k, v) }))).slice(0, 200);
+  const re = reapproveList(key, plan.rows);
+  const direct = isApprover(), choose = isOwner();
   modal(`Upload: ${t.title}`, `
     <div><b>${esc(fileName)}</b></div>
-    <div>${plan.changes.length ? `<b class="num">${plan.changes.length}</b> changes to <b class="num">${plan.rows.length}</b> rows.` : 'No changes found.'}
-      ${plan.reapprove.size ? `<div style="color:var(--warning);font-weight:600;margin-top:4px">${plan.reapprove.size} approved ${plan.reapprove.size===1?'item':'items'} will need approving again: ${[...plan.reapprove].map(esc).join(', ')}</div>` : ''}</div>
-    ${plan.problems.length ? `<div><div class="sec-t" style="color:var(--danger)">Not uploaded</div>${plan.problems.slice(0,50).map(p=>`<div class="err" style="font-weight:500">${esc(p)}</div>`).join('')}${plan.problems.length>50?`<div class="faint">and ${plan.problems.length-50} more</div>`:''}</div>` : ''}
-    ${shown.length ? `<div class="tbl-wrap" style="max-height:340px;border:1px solid var(--line);border-radius:8px"><table>
+    <div>${plan.count ? `<b class="num">${plan.count}</b> changes to <b class="num">${plan.rows.length}</b> rows.` : 'No changes found.'}
+      ${re.length ? `<div style="color:var(--warning);font-weight:600;margin-top:4px">${re.length} approved ${re.length===1?'item':'items'} will need approving again: ${re.map(esc).join(', ')}</div>` : ''}</div>
+    ${plan.problems.length ? `<div><div class="sec-t" style="color:var(--danger)">Not included</div>${plan.problems.slice(0,50).map(p=>`<div class="err" style="font-weight:500">${esc(p)}</div>`).join('')}${plan.problems.length>50?`<div class="faint">and ${plan.problems.length-50} more</div>`:''}</div>` : ''}
+    ${lines.length ? `<div class="tbl-wrap" style="max-height:340px;border:1px solid var(--line);border-radius:8px"><table>
       <thead><tr><th>Row</th><th>Field</th><th>Now</th><th>New</th></tr></thead>
-      <tbody>${shown.map(c=>`<tr><td class="nowrap"><b>${esc(c.label)}</b></td><td class="nowrap muted">${esc(c.field)}</td><td class="muted">${esc(cut(c.from)) || '<span class="faint">blank</span>'}</td><td>${esc(cut(c.to)) || '<span class="faint">blank</span>'}</td></tr>`).join('')}</tbody></table></div>
-      ${plan.changes.length>200 ? `<div class="faint">Showing the first 200.</div>` : ''}` : ''}
+      <tbody>${lines.map(c=>`<tr><td class="nowrap"><b>${esc(c.label)}</b></td><td class="nowrap muted">${esc(c.field)}</td><td class="muted">${esc(cutv(c.from)) || '<span class="faint">blank</span>'}</td><td>${esc(cutv(c.to)) || '<span class="faint">blank</span>'}</td></tr>`).join('')}</tbody></table></div>
+      ${plan.count>200 ? `<div class="faint">Showing the first 200.</div>` : ''}` : ''}
+    ${plan.rows.length && !direct ? `<label class="f">Note for ${esc(approverName())}<textarea class="in" id="upNote" style="min-height:60px"></textarea></label>` : ''}
     <div id="upProg" class="muted"></div>`,
-    [['Cancel'], ...(plan.rows.length ? [[`Save ${plan.changes.length} changes`, async () => { await applyPlan(key, plan); }, true]] : [])]);
+    [['Cancel'], ...(!plan.rows.length ? [] :
+      direct ? [[`Save ${plan.count} changes`, () => saveDirect(key, plan, fileName), true]] :
+      choose ? [[`Send to ${approverName()}`, () => sendForReview(key, plan, fileName)], [`Save ${plan.count} changes now`, () => saveDirect(key, plan, fileName), true]] :
+               [[`Send ${plan.count} changes to ${approverName()}`, () => sendForReview(key, plan, fileName), true]])]);
 }
-async function applyPlan(key, plan){
-  const t = TEMPLATES[key]; const prog = $('#upProg'); let done = 0, failed = [];
-  const tick = () => { if(prog) prog.textContent = `Saving ${done} of ${plan.rows.length}…`; };
-  tick();
+async function sendForReview(key, plan, fileName){
+  await api.addUpload({ template:key, file_name:fileName, note:$('#upNote')?.value.trim() || null, rows:plan.rows, change_count:plan.count, status:'pending' });
+  S.uploads = await api.reload('uploads') || S.uploads; renderPage();
+  toast(`Sent to ${approverName()} for review`);
+}
+async function saveDirect(key, plan, fileName){
+  const res = await applyRows(key, plan.rows, { approve:false, prog:$('#upProg') });
+  const ok = res.filter(r=>r.result==='applied').length;
+  try{ await api.addUpload({ template:key, file_name:fileName, rows:res, change_count:plan.count, status: ok===res.length ? 'applied' : ok ? 'partly_applied' : 'rejected' }); }catch(e){ console.warn(e); }
+  setData(await api.loadAll()); renderPage(); if(S.panel) drawPanel();
+  const failed = res.filter(r=>r.error);
+  if(failed.length){ toast(`${ok} rows saved. ${failed.length} failed: ${failed[0].label}: ${failed[0].error}`, true); return false; }
+  toast(`${plan.count} changes saved`);
+}
+// Applies rows with the current user's own rights. Returns each row with result 'applied' or 'not_applied' (and error).
+async function applyRows(key, rows, { approve, prog } = {}){
+  const t = TEMPLATES[key]; const out = rows.map(r => ({ ...r }));
+  const tick = n => { if(prog) prog.textContent = `Saving ${n} of ${rows.length}…`; };
   if(t.kind==='grid'){
     const changes = [];
-    plan.rows.forEach(r => Object.entries(r.patch).forEach(([k, v]) => changes.push({ row_id:r.target.id, field:k.replace(/^vals\./, ''), value:v })));
-    try{ await api.setGrids(changes); done = plan.rows.length; }catch(e){ failed.push(errMsg(e)); }
-  } else {
-    for(const r of plan.rows){
-      try{
-        if(t.kind==='item') await api.updateItem(r.target.id, r.patch);
-        else if(t.kind==='issue') await api.saveIssue(r.isNew ? { status:'Open', ...r.vals } : { id:r.target.id, ...r.patch });
-        else if(t.kind==='date') await api.saveDate(r.isNew ? { sort:0, ...r.vals } : { id:r.target.id, ...r.patch });
-        else if(t.kind==='member'){
-          const v = r.isNew ? r.vals : r.patch; const m = { ...v }; if('active' in m) m.active = m.active!=='No';
-          if(r.isNew) await api.addMember({ email:r.label, name:m.name ?? null, role:m.role || 'editor', ...(('active' in m) ? { active:m.active } : {}) });
-          else await api.updateMember(r.target.email, m);
-        }
-        done++; tick();
-      }catch(e){ failed.push(`${r.label}: ${errMsg(e)}`); }
-    }
+    out.forEach(r => Object.entries(r.patch).forEach(([k, v]) => changes.push({ row_id:r.tid, field:k.replace(/^vals\./, ''), value:v })));
+    tick(0);
+    try{ await api.setGrids(changes); out.forEach(r => r.result = 'applied'); }
+    catch(e){ out.forEach(r => { r.result = 'not_applied'; r.error = errMsg(e); }); }
+    return out;
   }
-  setData(await api.loadAll()); renderPage(); if(S.panel) drawPanel();
-  if(failed.length){ toast(`${done} saved. ${failed.length} failed: ${failed[0]}`, true); return false; }
-  toast(`${plan.changes.length} changes saved`);
+  let n = 0; tick(0);
+  for(const r of out){
+    try{
+      const target = r.isNew ? null : targetFor(t, r.tid);
+      if(!r.isNew && !target) throw new Error('No longer in the hub');
+      if(t.kind==='item'){
+        let row = await api.updateItem(target.id, r.patch);
+        if(approve && row.status!=='approved') row = await api.updateItem(target.id, { status:'approved' });
+        replaceItem(row);
+      }
+      else if(t.kind==='issue') await api.saveIssue(r.isNew ? { status:'Open', ...r.patch } : { id:target.id, ...r.patch });
+      else if(t.kind==='date') await api.saveDate(r.isNew ? { sort:0, ...r.patch } : { id:target.id, ...r.patch });
+      else if(t.kind==='member'){
+        const m = { ...r.patch }; if('active' in m) m.active = m.active!=='No';
+        if(r.isNew) await api.addMember({ email:r.tid, name:m.name ?? null, role:m.role || 'editor', ...(('active' in m) ? { active:m.active } : {}) });
+        else await api.updateMember(target.email, m);
+      }
+      r.result = 'applied';
+    }catch(e){ r.result = 'not_applied'; r.error = errMsg(e); }
+    tick(++n);
+  }
+  return out;
+}
+function openReview(id){
+  const u = S.uploads.find(x=>x.id===id); if(!u) return;
+  const t = TEMPLATES[u.template]; if(!t){ toast('Unknown template', true); return; }
+  const pending = u.status==='pending', review = pending && isApprover();
+  const rows = u.rows || [];
+  const nowOf = (r, k) => { if(r.isNew) return null; const tg = targetFor(t, r.tid); if(!tg) return undefined; const c = t.cols().find(c=>c.k===k); return c ? norm(c, getv(tg, k)) : getv(tg, k); };
+  const body = `
+    <div class="row" style="flex-wrap:wrap;gap:6px 20px">
+      <div><span class="muted">From</span> <b>${esc(nameOf(u.submitted_by))}</b>, ${fmtWhen(u.submitted_at)}</div>
+      <div><span class="muted">File</span> ${esc(u.file_name||'')}</div>
+      <div><span class="st st-${UP_CLASS[u.status]}">${UP_STATUS[u.status]}</span>${u.reviewed_by ? ` <span class="muted">by ${esc(nameOf(u.reviewed_by))}, ${fmtWhen(u.reviewed_at)}</span>` : ''}</div>
+    </div>
+    ${u.note ? `<div class="note">${esc(u.note)}</div>` : ''}
+    ${u.review_note ? `<div class="note"><b>${esc(nameOf(u.reviewed_by))}:</b> ${esc(u.review_note)}</div>` : ''}
+    <div class="tbl-wrap" style="max-height:52vh;border:1px solid var(--line);border-radius:8px"><table>
+      <thead><tr>${review ? '<th style="width:32px"><input type="checkbox" id="rvAll" checked aria-label="Select all"></th>' : ''}<th>Row</th><th>Field</th><th>Was</th><th>Now in the hub</th><th>Uploaded</th>${pending ? '' : '<th>Result</th>'}</tr></thead>
+      <tbody>${rows.map((r, i) => { const ks = Object.keys(r.patch);
+        return ks.map((k, j) => { const now = nowOf(r, k); const moved = !r.isNew && now!==undefined && String(now ?? '') !== String(r.from[k] ?? '');
+          return `<tr>${review ? (j===0 ? `<td rowspan="${ks.length}" style="vertical-align:top"><input type="checkbox" class="rvRow" data-i="${i}" checked aria-label="Apply ${esc(r.label)}"></td>` : '') : ''}
+            ${j===0 ? `<td rowspan="${ks.length}" class="nowrap" style="vertical-align:top"><b>${esc(r.label)}</b>${r.isNew?' <span class="muted">new</span>':''}</td>` : ''}
+            <td class="nowrap muted">${esc(fieldName(u.template, k))}</td>
+            <td class="muted">${r.isNew ? '' : esc(cutv(showVal(u.template, k, r.from[k]))) || '<span class="faint">blank</span>'}</td>
+            <td class="${moved?'':'muted'}">${now===undefined ? '<span class="err">Gone</span>' : r.isNew ? '' : (esc(cutv(showVal(u.template, k, now))) || '<span class="faint">blank</span>')}${moved ? '<div style="color:var(--warning);font-size:12px;font-weight:600">Changed since upload</div>' : ''}</td>
+            <td>${esc(cutv(showVal(u.template, k, r.patch[k]))) || '<span class="faint">blank</span>'}</td>
+            ${pending ? '' : (j===0 ? `<td rowspan="${ks.length}" style="vertical-align:top" class="nowrap">${r.result==='applied' ? '<span class="st st-approved">Applied</span>' : `<span class="st st-not_started">Not applied</span>${r.error?`<div class="err" style="font-size:12px">${esc(r.error)}</div>`:''}`}</td>` : '')}</tr>`; }).join(''); }).join('')}</tbody></table></div>
+    ${review && t.kind==='item' ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="rvApprove"> Also approve the items I apply</label>` : ''}
+    ${review ? `<label class="f">Note to ${esc(nameOf(u.submitted_by))}<textarea class="in" id="rvNote" style="min-height:50px"></textarea></label>` : ''}
+    <div id="upProg" class="muted"></div>`;
+  const btns = [['Close']];
+  if(pending && (u.submitted_by===S.user.email || isOwner()) && !isApprover()) btns.unshift(['Withdraw', async () => { if(!confirm('Withdraw this upload?')) return false; await api.updateUpload(u.id, { status:'withdrawn' }); S.uploads = await api.reload('uploads'); renderPage(); toast('Withdrawn'); }, false, true]);
+  if(review){
+    btns.unshift(['Reject all', async () => { if(!confirm('Reject the whole upload? Nothing in it will change.')) return false;
+      await api.updateUpload(u.id, { status:'rejected', review_note:$('#rvNote').value.trim()||null, rows:rows.map(r=>({ ...r, result:'not_applied' })) });
+      S.uploads = await api.reload('uploads'); renderPage(); toast('Rejected'); }, false, true]);
+    btns.push(['Apply selected', async () => {
+      const pick = new Set($$('.rvRow').filter(x=>x.checked).map(x=>+x.dataset.i));
+      if(!pick.size){ toast('Tick the rows to apply, or use Reject all', true); return false; }
+      const chosen = rows.filter((_, i) => pick.has(i));
+      const done = await applyRows(u.template, chosen, { approve: !!$('#rvApprove')?.checked, prog:$('#upProg') });
+      let k = 0; const result = rows.map((r, i) => pick.has(i) ? done[k++] : { ...r, result:'not_applied' });
+      const applied = result.filter(r=>r.result==='applied').length;
+      await api.updateUpload(u.id, { status: applied===rows.length ? 'applied' : applied ? 'partly_applied' : 'rejected', review_note:$('#rvNote').value.trim()||null, rows:result });
+      setData(await api.loadAll()); renderPage(); if(S.panel) drawPanel();
+      const failed = done.filter(r=>r.error);
+      if(failed.length){ toast(`${applied} applied. ${failed.length} failed: ${failed[0].label}: ${failed[0].error}`, true); }
+      else toast(`${applied} ${applied===1?'row':'rows'} applied`);
+    }, true]);
+  }
+  modal(`${t.title} upload`, body, btns, true);
+  const all = $('#rvAll'); if(all){ all.onchange = () => $$('.rvRow').forEach(x => x.checked = all.checked); $$('.rvRow').forEach(x => x.onchange = () => { all.checked = $$('.rvRow').every(y=>y.checked); }); }
 }
 
 /* =========================================================================
@@ -1385,12 +1525,12 @@ function renderTeam(page){
     <div class="card"><div class="tbl-wrap"><table>
       <thead><tr><th>Name</th><th>Email</th><th>Role</th><th class="r">Items</th><th class="r">Approved</th><th class="hide-sm">Last seen</th>${isAdmin()?'<th></th>':''}</tr></thead>
       <tbody>${S.members.map(m => { const mine = by(m.email);
-        const roles = isApprover() ? ['editor','admin','approver'] : (m.role==='approver' ? ['approver'] : ['editor','admin']);
+        const roles = isOwner() ? ['editor','admin','approver','owner'] : isApprover() ? (m.role==='owner' ? ['owner'] : ['editor','admin','approver']) : (['approver','owner'].includes(m.role) ? [m.role] : ['editor','admin']);
         return `<tr><td class="nowrap"><b>${esc(m.name||'')}</b>${m.active?'':' <span class="faint">Removed</span>'}</td><td class="nowrap muted">${esc(m.email)}</td>
           <td class="nowrap">${isAdmin() && m.email!==S.user.email ? `<select class="in" data-role="${esc(m.email)}" style="height:30px;font-size:12.5px" ${roles.length<2?'disabled':''}>${roles.map(r=>opt(r,roleName(r),m.role)).join('')}</select>` : esc(roleName(m.role))}</td>
           <td class="r num">${mine.length}</td><td class="r num">${mine.filter(i=>i.status==='approved').length}</td>
           <td class="nowrap hide-sm faint">${m.last_seen ? fmtWhen(m.last_seen) : 'Never'}</td>
-          ${isAdmin() ? `<td class="r nowrap">${m.email!==S.user.email && (m.role!=='approver'||isApprover()) ? `<button class="btn link ${m.active?'danger':''}" data-act="${esc(m.email)}">${m.active?'Remove':'Restore'}</button>` : ''}</td>` : ''}</tr>`; }).join('')}</tbody></table></div></div>`;
+          ${isAdmin() ? `<td class="r nowrap">${m.email!==S.user.email && (m.role!=='approver'||isApprover()||isOwner()) && (m.role!=='owner'||isOwner()) ? `<button class="btn link ${m.active?'danger':''}" data-act="${esc(m.email)}">${m.active?'Remove':'Restore'}</button>` : ''}</td>` : ''}</tr>`; }).join('')}</tbody></table></div></div>`;
   $$('[data-role]', page).forEach(s => s.onchange = async () => { try{ const row = await api.updateMember(s.dataset.role, { role:s.value }); Object.assign(member(row.email)||{}, row); toast('Saved'); }catch(e){ toast(errMsg(e), true); renderPage(); } });
   $$('[data-act]', page).forEach(b => b.onclick = async () => { const m = member(b.dataset.act); try{ const row = await api.updateMember(m.email, { active:!m.active }); Object.assign(m, row); renderPage(); }catch(e){ toast(errMsg(e), true); } });
 }
@@ -1398,7 +1538,7 @@ function addPerson(){
   modal('Add person', `
     <label class="f">Name<input class="in" id="pN"></label>
     <label class="f">PMA email<input class="in" id="pE" type="email" placeholder="name@pmaglobal.co"></label>
-    <label class="f">Role<select class="in" id="pR">${['editor','admin'].concat(isApprover()?['approver']:[]).map(r=>opt(r,roleName(r),'editor')).join('')}</select></label>
+    <label class="f">Role<select class="in" id="pR">${['editor','admin'].concat(isApprover()||isOwner()?['approver']:[]).concat(isOwner()?['owner']:[]).map(r=>opt(r,roleName(r),'editor')).join('')}</select></label>
     ${DEMO ? '' : '<div class="muted">Then create their login in Supabase (Authentication, Users, Add user) with the same email.</div>'}`,
     [['Cancel'], ['Add', async () => {
       const email = $('#pE').value.trim().toLowerCase(); if(!email){ $('#pE').focus(); return false; }
@@ -1539,9 +1679,9 @@ function writeAnswers(wb, onlyApproved){
 /* =========================================================================
    Modal
    ========================================================================= */
-function modal(title, body, buttons){
+function modal(title, body, buttons, wide){
   const host = $('#modalHost');
-  host.innerHTML = `<div class="modal-bg"><div class="modal" role="dialog" aria-label="${esc(title)}"><div class="modal-h"><h2>${esc(title)}</h2></div>
+  host.innerHTML = `<div class="modal-bg"><div class="modal${wide?' wide':''}" role="dialog" aria-label="${esc(title)}"><div class="modal-h"><h2>${esc(title)}</h2></div>
     <div class="modal-b">${body}</div><div class="modal-f">${buttons.map((b,i)=>`<button class="btn ${b[2]?'primary':''} ${b[3]?'danger':''}" data-b="${i}" ${b[3]?'style="margin-right:auto"':''}>${esc(b[0])}</button>`).join('')}</div></div></div>`;
   const close = () => { host.innerHTML = ''; };
   $('.modal-bg', host).onclick = e => { if(e.target.classList.contains('modal-bg')) close(); };

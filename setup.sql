@@ -32,6 +32,10 @@ create table if not exists public.members (
   created_at timestamptz not null default now()
 );
 
+-- Roles: editor, admin, approver (Tia) and owner (runs the hub). Re-runnable.
+alter table public.members drop constraint if exists members_role_check;
+alter table public.members add constraint members_role_check check (role in ('editor', 'admin', 'approver', 'owner'));
+
 create or replace function public.me() returns text
 language sql stable as $$
   select lower(coalesce(auth.jwt() ->> 'email', ''))
@@ -56,13 +60,16 @@ create or replace function public.is_member() returns boolean
 language sql stable as $$ select public.my_role() is not null $$;
 
 create or replace function public.is_admin() returns boolean
-language sql stable as $$ select public.my_role() in ('admin', 'approver') $$;
+language sql stable as $$ select public.my_role() in ('admin', 'approver', 'owner') $$;
+
+create or replace function public.is_owner() returns boolean
+language sql stable as $$ select public.my_role() = 'owner' $$;
 
 create or replace function public.is_approver() returns boolean
 language sql stable as $$ select public.my_role() = 'approver' $$;
 
--- Who can change whom. Only an approver can make or remove an approver,
--- so nobody can promote themselves past Tia.
+-- Who can change whom. Only an approver or the owner can make or remove an approver,
+-- and only the owner can make or remove an owner.
 create or replace function public.members_guard() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
@@ -88,11 +95,19 @@ begin
     raise exception 'Only an admin can change the team';
   end if;
 
+  if (tg_op = 'INSERT' and new.role = 'owner')
+     or (tg_op = 'UPDATE' and (new.role = 'owner' or old.role = 'owner') and new.role is distinct from old.role)
+     or (tg_op = 'DELETE' and old.role = 'owner') then
+    if not public.is_owner() then
+      raise exception 'Only the owner can change who owns the hub';
+    end if;
+  end if;
+
   if (tg_op = 'INSERT' and new.role = 'approver')
      or (tg_op = 'UPDATE' and (new.role = 'approver' or old.role = 'approver') and new.role is distinct from old.role)
      or (tg_op = 'DELETE' and old.role = 'approver') then
-    if not public.is_approver() then
-      raise exception 'Only the approver can change who approves';
+    if not (public.is_approver() or public.is_owner()) then
+      raise exception 'Only the approver or the owner can change who approves';
     end if;
   end if;
 
@@ -451,6 +466,66 @@ drop policy if exists grid_rows_read on public.grid_rows;
 create policy grid_rows_read on public.grid_rows for select to authenticated using (public.is_member());
 
 -- ---------------------------------------------------------------------------
+-- Template uploads waiting for the approver's review
+-- rows: [{ label, tid, isNew, patch, from, result }], result is 'applied' or 'not_applied' once reviewed
+-- ---------------------------------------------------------------------------
+create table if not exists public.uploads (
+  id           bigint generated always as identity primary key,
+  template     text not null,
+  file_name    text,
+  note         text,
+  rows         jsonb not null,
+  change_count integer not null default 0,
+  status       text not null default 'pending' check (status in ('pending', 'applied', 'partly_applied', 'rejected', 'withdrawn')),
+  submitted_by text not null default public.me(),
+  submitted_at timestamptz not null default now(),
+  reviewed_by  text,
+  reviewed_at  timestamptz,
+  review_note  text
+);
+create index if not exists uploads_status on public.uploads (status, submitted_at desc);
+
+create or replace function public.uploads_guard() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'INSERT' then
+    new.submitted_by := public.me();
+    new.submitted_at := now();
+    if new.status <> 'pending' then
+      if not (public.is_approver() or public.is_owner()) then raise exception 'Uploads go to the approver for review'; end if;
+      new.reviewed_by := public.me(); new.reviewed_at := now();
+    end if;
+    insert into activity (actor, action, detail) values (public.me(),
+      case when new.status = 'pending' then 'upload_sent' else 'upload_saved' end,
+      new.template || '|' || new.change_count);
+    return new;
+  end if;
+  if old.status <> 'pending' then raise exception 'This upload has already been dealt with'; end if;
+  if new.status = 'withdrawn' then
+    if not (old.submitted_by = public.me() or public.is_owner()) then raise exception 'Only the person who uploaded it can withdraw it'; end if;
+  elsif new.status in ('applied', 'partly_applied', 'rejected') then
+    if not public.is_approver() then raise exception 'Only the approver can review uploads'; end if;
+    new.reviewed_by := public.me(); new.reviewed_at := now();
+  else
+    raise exception 'Only the approver can review uploads';
+  end if;
+  new.template := old.template; new.submitted_by := old.submitted_by; new.submitted_at := old.submitted_at; new.change_count := old.change_count;
+  insert into activity (actor, action, detail) values (public.me(), 'upload_' || new.status, old.template || '|' || old.submitted_by);
+  return new;
+end $$;
+drop trigger if exists uploads_guard on public.uploads;
+create trigger uploads_guard before insert or update on public.uploads
+  for each row execute function public.uploads_guard();
+
+alter table public.uploads enable row level security;
+drop policy if exists uploads_read on public.uploads;
+create policy uploads_read on public.uploads for select to authenticated using (public.is_member());
+drop policy if exists uploads_insert on public.uploads;
+create policy uploads_insert on public.uploads for insert to authenticated with check (public.is_member());
+drop policy if exists uploads_update on public.uploads;
+create policy uploads_update on public.uploads for update to authenticated using (public.is_member()) with check (public.is_member());
+
+-- ---------------------------------------------------------------------------
 -- Row level security: members only, for everything
 -- ---------------------------------------------------------------------------
 alter table public.settings  enable row level security;
@@ -520,6 +595,7 @@ revoke all on all tables in schema public from anon;
 grant select, insert, update, delete on all tables in schema public to authenticated;
 revoke insert, update, delete on public.activity from authenticated;
 revoke insert, update, delete on public.grid_rows from authenticated;
+revoke delete on public.uploads from authenticated;
 grant execute on function public.set_grid_value(bigint, text, text) to authenticated;
 grant execute on function public.copy_estimate() to authenticated;
 grant execute on function public.set_grid_values(jsonb) to authenticated;
@@ -548,7 +624,7 @@ create policy rfp_docs_delete on storage.objects for delete to authenticated
 do $$
 declare t text;
 begin
-  foreach t in array array['items','comments','activity','documents','doc_links','issues','members','grid_rows'] loop
+  foreach t in array array['items','comments','activity','documents','doc_links','issues','members','grid_rows','uploads'] loop
     if not exists (select 1 from pg_publication_tables
                    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
       execute format('alter publication supabase_realtime add table public.%I', t);

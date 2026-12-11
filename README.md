@@ -12,9 +12,10 @@ The whole site is `index.html` and `config.js`: no build step. Data and files li
 | --- | --- |
 | Editor | Answer items, assign owners and due dates, upload files, comment, log issues, send answers for approval |
 | Admin | Everything an editor can do, plus add and remove people, edit key dates and response details |
-| Approver | Everything an admin can do, plus approve answers or send them back. Only an approver can make someone else an approver |
+| Approver | Everything an admin can do, plus approve answers or send them back, and review uploads |
+| Owner | Everything an admin can do, plus see the upload queue, save their own uploads straight away, and manage every role. Can't approve answers |
 
-The database enforces these rules, not just the site. If anyone changes an approved answer, it goes back to Drafting and needs approval again.
+Only the approver or the owner can make someone an approver, and only the owner can make someone an owner. The database enforces these rules, not just the site. If anyone changes an approved answer, it goes back to Drafting and needs approval again.
 
 ## Setting up (once)
 
@@ -42,9 +43,11 @@ With `config.js` left empty, the site opens in demo mode with sample data.
 
 Go to **Settings**, then **Pages**, and choose **Deploy from a branch**: `main`, root. The site is served at https://formalitygroup.github.io/rfp-hub/
 
-## Templates
+## Templates and uploads
 
-The **Templates** page and the **Download template** and **Upload template** buttons on each page cover items, the rate card, the delivery matrix, storage positions, issues, key dates and the team. A template downloads filled with what's in the hub now. Edit it in Excel, keep the column headings, and upload it. The hub shows every change, and anything it can't read, before saving. Grey columns are for reference and aren't uploaded. Leave ID blank to add a new issue or key date, and add a row with a new email to add someone to the team. One Upload button takes any template: the hub works out which template it is from the sheet name.
+The **Uploads** page and the **Download template** and **Upload template** buttons on each page cover items, the rate card, the delivery matrix, storage positions, issues, key dates and the team. A template downloads filled with what's in the hub now. Edit it in Excel, keep the column headings, and upload it. The hub shows every change, and anything it can't read, before saving. Grey columns are for reference and aren't uploaded. Leave ID blank to add a new issue or key date, and add a row with a new email to add someone to the team. One Upload button takes any template: the hub works out which template it is from the sheet name.
+
+Uploads from editors and admins don't change anything straight away. They wait on the Uploads page for the approver, who sees each row with its value then, now and in the upload. The approver ticks the rows to apply, can approve those items at the same time, and can leave a note. Rows left unticked are marked "Not applied". The approver's own uploads save once confirmed. The owner can save straight away or send an upload to the approver.
 
 ## Microsoft 365 sign-in (later)
 
